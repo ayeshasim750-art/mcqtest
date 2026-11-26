@@ -104,6 +104,7 @@ export function AdminDashboard() {
   const { firebaseUser, userProfile, isMainAdmin, systemSettings, logout } = useAuth();
   const activeEdition = getActiveEditionClass();
   const isSingleClassEdition = activeEdition !== 'All';
+  const showMainAdminPlatformTools = !isSingleClassEdition && isMainAdmin;
   const [activeTab, setActiveTab] = useState<'users' | 'settings' | 'tests' | 'results'>('users');
 
   const [users, setUsers] = useState<UserAccount[]>([]);
@@ -841,37 +842,41 @@ export function AdminDashboard() {
               <Settings className="w-4 h-4" />
               Exam Mode
             </button>
-            <button
-              type="button"
-              onClick={() => setShowBrochureModal(true)}
-              className="px-3.5 py-2 text-xs sm:text-sm font-semibold text-blue-800 bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
-              title="View and copy complete English & Urdu website description and capacity details"
-            >
-              <FileText className="w-4 h-4" />
-              App Description &amp; Copy
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowClassDeploymentsModal(true)}
-              className="px-3.5 py-2 text-xs sm:text-sm font-semibold text-purple-800 bg-purple-50 border border-purple-200 hover:bg-purple-100 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
-              title="Get 4 separate class links & ZIPs (9th, 10th, 1st Year, 2nd Year) + 1 Complete All-Classes ZIP"
-            >
-              <Layers className="w-4 h-4" />
-              5 Links &amp; ZIPs
-            </button>
-            <button
-              type="button"
-              disabled={downloadingZip}
-              onClick={() => void handleDownloadProjectZip()}
-              className="px-3.5 py-2 text-xs sm:text-sm font-semibold text-amber-800 bg-amber-50 border border-amber-200 hover:bg-amber-100 disabled:opacity-60 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
-            >
-              <Download className="w-4 h-4" />
-              {downloadingZip ? 'Preparing ZIP...' : 'Download ZIP'}
-            </button>
+            {showMainAdminPlatformTools && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowBrochureModal(true)}
+                  className="px-3.5 py-2 text-xs sm:text-sm font-semibold text-blue-800 bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                  title="View and copy complete English & Urdu website description and capacity details"
+                >
+                  <FileText className="w-4 h-4" />
+                  App Description &amp; Copy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowClassDeploymentsModal(true)}
+                  className="px-3.5 py-2 text-xs sm:text-sm font-semibold text-purple-800 bg-purple-50 border border-purple-200 hover:bg-purple-100 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                  title="Get 4 separate class links & ZIPs (9th, 10th, 1st Year, 2nd Year) + 1 Complete All-Classes ZIP"
+                >
+                  <Layers className="w-4 h-4" />
+                  5 Links &amp; ZIPs
+                </button>
+                <button
+                  type="button"
+                  disabled={downloadingZip}
+                  onClick={() => void handleDownloadProjectZip()}
+                  className="px-3.5 py-2 text-xs sm:text-sm font-semibold text-amber-800 bg-amber-50 border border-amber-200 hover:bg-amber-100 disabled:opacity-60 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                >
+                  <Download className="w-4 h-4" />
+                  {downloadingZip ? 'Preparing ZIP...' : 'Download ZIP'}
+                </button>
+              </>
+            )}
           </div>
         </div>
 
-        {zipError && (
+        {showMainAdminPlatformTools && zipError && (
           <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-800">
             {zipError}
           </div>
@@ -2063,11 +2068,11 @@ export function AdminDashboard() {
         />
       )}
 
-      {showBrochureModal && (
+      {showMainAdminPlatformTools && showBrochureModal && (
         <PlatformBrochureModal onClose={() => setShowBrochureModal(false)} />
       )}
 
-      {showClassDeploymentsModal && (
+      {showMainAdminPlatformTools && showClassDeploymentsModal && (
         <ClassDeploymentsModal
           getIdToken={() => firebaseUser.getIdToken()}
           onClose={() => setShowClassDeploymentsModal(false)}
