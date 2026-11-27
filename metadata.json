@@ -1,6 +1,6 @@
 {
-  "name": "MeritExam — 1st A",
-  "description": "1st Year / 11th (HSSC-I) Federal Board (FBISE / NBF) & Punjab Board (PTB) examination portal.",
+  "name": "MeritExam — HSSC",
+  "description": "HSSC (1st Year & 2nd Year) Federal Board (FBISE / NBF) & Punjab Board (PTB) examination portal.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
