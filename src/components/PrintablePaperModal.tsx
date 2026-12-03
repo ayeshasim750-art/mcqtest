@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FileDown, FileText, Loader2, Printer, RotateCcw, Upload, X } from 'lucide-react';
+import { FileDown, FileText, Layers, Loader2, Printer, RotateCcw, Upload, X } from 'lucide-react';
 import { exportPaperToPdf, exportPaperToWord } from '../utils/paperExport';
+import { McqFourSetsModal } from './McqFourSetsModal';
 import {
   APSACS_MONOGRAM_STORAGE_KEY,
   APSACS_MONOGRAM_SVG,
@@ -15,6 +16,7 @@ import {
   getBoardLevelCode,
   getRomanGradeNumeral,
 } from '../data/fbisePatterns';
+import { groupMcqsForRender } from '../utils/mcqSets';
 import {
   BOARD_PRINT_LABELS,
   EXAM_TYPE_PRESETS,
@@ -25,6 +27,7 @@ import {
   SubjectName,
   SubjectiveQuestion,
 } from '../types';
+import { getActiveEditionBoard } from '../config/appEdition';
 
 interface PrintablePaperModalProps {
   title: string;
@@ -39,12 +42,15 @@ interface PrintablePaperModalProps {
   sectionATimeMinutes?: number;
   patternLabel?: string;
   marksPerQuestion?: number;
+  negativeMarking?: boolean;
+  negativeMarksPerWrong?: number;
   questions: MCQQuestion[];
   shortQuestions?: SubjectiveQuestion[];
   longQuestions?: SubjectiveQuestion[];
   shortChoiceNote?: string;
   longChoiceNote?: string;
   defaultPaperStyle?: 'fbise_official' | 'apsacs_official' | 'standard';
+  onExportAction?: (format: 'pdf' | 'word', exportedTitle: string) => void | Promise<void>;
   onClose: () => void;
 }
 
@@ -74,23 +80,32 @@ export function PrintablePaperModal({
   sectionATimeMinutes,
   patternLabel = '',
   marksPerQuestion = 1,
+  negativeMarking = false,
+  negativeMarksPerWrong = 1,
   questions,
   shortQuestions = [],
   longQuestions = [],
   shortChoiceNote = '',
   longChoiceNote = '',
   defaultPaperStyle,
+  onExportAction,
   onClose,
 }: PrintablePaperModalProps) {
-  const isFbiseInitial = board === 'fbise_nbf';
-  const isApsacsInitial = Boolean(
-    defaultPaperStyle === 'apsacs_official' ||
-      patternLabel?.toLowerCase().includes('apsacs') ||
-      schoolName?.toLowerCase().includes('apsacs') ||
-      schoolName?.toLowerCase().includes('army public'),
-  );
+  const activeBoardEdition = getActiveEditionBoard();
+  const isPunjabOnlyBoard = board === 'punjab_ptb' || activeBoardEdition === 'punjab_ptb';
+  const isFbiseInitial = board === 'fbise_nbf' && !isPunjabOnlyBoard;
+  const isApsacsInitial =
+    !isPunjabOnlyBoard &&
+    Boolean(
+      defaultPaperStyle === 'apsacs_official' ||
+        patternLabel?.toLowerCase().includes('apsacs') ||
+        schoolName?.toLowerCase().includes('apsacs') ||
+        schoolName?.toLowerCase().includes('army public'),
+    );
+  const resolvedDefaultStyle =
+    isPunjabOnlyBoard && defaultPaperStyle === 'apsacs_official' ? 'standard' : defaultPaperStyle;
   const initialPaperStyle: 'fbise_official' | 'apsacs_official' | 'standard' =
-    defaultPaperStyle ??
+    resolvedDefaultStyle ??
     (isApsacsInitial ? 'apsacs_official' : isFbiseInitial ? 'fbise_official' : 'standard');
   const [includeAnswerKey, setIncludeAnswerKey] = useState(false);
   const [compactLayout, setCompactLayout] = useState(true);
@@ -119,10 +134,13 @@ export function PrintablePaperModal({
   const [editLongChoiceNote, setEditLongChoiceNote] = useState(longChoiceNote);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [exportingWord, setExportingWord] = useState(false);
+  const [showFourSetsModal, setShowFourSetsModal] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [showMonogram, setShowMonogram] = useState(true);
-  const [apsacsDefaultMonogramUrl, setApsacsDefaultMonogramUrl] = useState<string>(
-    () => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(APSACS_MONOGRAM_SVG)}`,
+  const [apsacsDefaultMonogramUrl, setApsacsDefaultMonogramUrl] = useState<string>(() =>
+    isPunjabOnlyBoard || !APSACS_MONOGRAM_SVG
+      ? ''
+      : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(APSACS_MONOGRAM_SVG)}`,
   );
   const [customMonogramUrl, setCustomMonogramUrl] = useState<string>(() => {
     try {
@@ -134,6 +152,7 @@ export function PrintablePaperModal({
   const sheetRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    if (isPunjabOnlyBoard) return;
     let mounted = true;
     getApsacsMonogramPngDataUrl()
       .then((pngUrl) => {
@@ -143,11 +162,11 @@ export function PrintablePaperModal({
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [isPunjabOnlyBoard]);
 
-  const activeMonogramUrl = customMonogramUrl || apsacsDefaultMonogramUrl;
-  const isApsacsStyle = paperStyle === 'apsacs_official';
-  const isOfficialStyle = paperStyle === 'fbise_official' || paperStyle === 'apsacs_official';
+  const activeMonogramUrl = customMonogramUrl || (isPunjabOnlyBoard ? '' : apsacsDefaultMonogramUrl);
+  const isApsacsStyle = !isPunjabOnlyBoard && paperStyle === 'apsacs_official';
+  const isOfficialStyle = paperStyle === 'fbise_official' || isApsacsStyle;
   const romanGrade = getRomanGradeNumeral(grade);
   const marksPerQuestionPhrase =
     marksPerQuestion === 1
@@ -209,6 +228,9 @@ export function PrintablePaperModal({
     setExportingPdf(true);
     try {
       await exportPaperToPdf(sheetRef.current, activeTitle, compactLayout, paperSize);
+      if (onExportAction) {
+        void Promise.resolve(onExportAction('pdf', activeTitle)).catch(() => {});
+      }
     } catch (err) {
       setExportError(err instanceof Error ? err.message : 'PDF export failed. Please try Print.');
     } finally {
@@ -283,6 +305,9 @@ export function PrintablePaperModal({
         separateSectionA,
         includeAnswerKey,
       });
+      if (onExportAction) {
+        void Promise.resolve(onExportAction('word', activeTitle)).catch(() => {});
+      }
     } catch (err) {
       setExportError(err instanceof Error ? err.message : 'Word export failed.');
     } finally {
@@ -291,7 +316,11 @@ export function PrintablePaperModal({
   }
 
   return createPortal(
-    <div className="fixed inset-0 z-50 bg-slate-900/50 flex flex-col overflow-y-auto print-only-sheet">
+    <div
+      className={`fixed inset-0 z-50 bg-slate-900/50 flex flex-col overflow-y-auto ${
+        showFourSetsModal ? 'no-print' : 'print-only-sheet'
+      }`}
+    >
       <style>{`@media print { @page { size: ${paperSize === 'legal' ? 'legal' : 'A4'} portrait; margin: ${compactLayout ? '7mm 9mm' : '10mm 12mm'}; } }`}</style>
       {/* Toolbar (hidden in print) */}
       <div className="no-print sticky top-0 z-10 bg-white border-b border-slate-200 px-6 py-3 space-y-2.5">
@@ -316,28 +345,30 @@ export function PrintablePaperModal({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                FBISE Official Format
+                {isPunjabOnlyBoard ? 'Punjab Board Official Format' : 'FBISE Official Format'}
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPaperStyle('apsacs_official');
-                  setTwoColumnMcqs(false);
-                  setSeparateSectionA(
-                    questions.length > 0 && (shortQuestions.length > 0 || longQuestions.length > 0),
-                  );
-                  if (!editExamLabel.trim()) {
-                    setEditExamLabel('Pre-Board Examination (Cold & Warm Region)');
-                  }
-                }}
-                className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
-                  paperStyle === 'apsacs_official'
-                    ? 'bg-emerald-900 text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                APSACS Official Format
-              </button>
+              {!isPunjabOnlyBoard && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPaperStyle('apsacs_official');
+                    setTwoColumnMcqs(false);
+                    setSeparateSectionA(
+                      questions.length > 0 && (shortQuestions.length > 0 || longQuestions.length > 0),
+                    );
+                    if (!editExamLabel.trim()) {
+                      setEditExamLabel('Pre-Board Examination (Cold & Warm Region)');
+                    }
+                  }}
+                  className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                    paperStyle === 'apsacs_official'
+                      ? 'bg-emerald-900 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  APSACS Official Format
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -453,6 +484,16 @@ export function PrintablePaperModal({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {questions.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowFourSetsModal(true)}
+                className="px-3 py-2 text-xs sm:text-sm font-semibold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Layers className="w-4 h-4" />
+                4 MCQ Sets (A–D)
+              </button>
+            )}
             <button
               type="button"
               onClick={handleDownloadPdf}
@@ -667,7 +708,7 @@ export function PrintablePaperModal({
                   className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-600 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded cursor-pointer"
                 >
                   <RotateCcw className="w-3 h-3" />
-                  Default APSACS Crest
+                  {isPunjabOnlyBoard ? 'Remove Logo' : 'Default APSACS Crest'}
                 </button>
               )}
             </div>
@@ -1139,6 +1180,7 @@ export function PrintablePaperModal({
                 <>
                   <p className={`${compactLayout ? 'text-[11px]' : 'text-xs'} font-bold text-slate-950 leading-tight`}>
                     Q-{mcqQuestionNum}: Fill the relevant bubble for each part. Each part carries {marksPerQuestionPhrase}.
+                    {negativeMarking ? ` (Negative Marking: −${negativeMarksPerWrong} per wrong answer)` : ''}
                   </p>
                 </>
               ) : paperStyle === 'fbise_official' ? (
@@ -1164,6 +1206,7 @@ export function PrintablePaperModal({
                   )}
                   <p className={`${compactLayout ? 'text-[10.5px]' : 'text-[11px]'} font-bold text-slate-900 leading-tight`}>
                     Q.{mcqQuestionNum} Fill the relevant bubble / circle against each question according to curriculum. Each part carries {marksPerQuestionPhrase}.
+                    {negativeMarking ? ` (Negative Marking: −${negativeMarksPerWrong} per wrong answer)` : ''}
                   </p>
                 </>
               ) : (
@@ -1211,131 +1254,189 @@ export function PrintablePaperModal({
                   </div>
                   <div className="px-1 py-1 text-center tracking-widest">A B C D</div>
                 </div>
-                {questions.map((q, idx) => {
-                  const rowIsRtl = isRtlSubject || hasRtlScript(q.prompt) || q.options.some((o) => hasRtlScript(o));
-                  const totalOptionChars = q.options.reduce((sum, opt) => sum + opt.trim().length, 0);
-                  const anyOptionTooLong =
-                    q.options.some((opt) => opt.trim().length > 26) || totalOptionChars > 84;
+                {groupMcqsForRender(questions).map((seg, segIdx) => {
+                  const segStartNum = (seg.items[0]?.index ?? 0) + 1;
+                  const segEndNum = (seg.items[seg.items.length - 1]?.index ?? 0) + 1;
+                  const scenIsRtl = isRtlSubject || hasRtlScript(seg.scenarioText);
 
                   return (
-                    <div
-                      key={idx}
-                      data-pdf-block="true"
-                      className="break-inside-avoid grid grid-cols-[2.1rem_minmax(0,1.75fr)_minmax(0,0.85fr)_minmax(0,0.85fr)_minmax(0,0.85fr)_minmax(0,0.85fr)_6.3rem] items-stretch"
-                    >
-                      <div className={`${compactLayout ? 'py-[3px]' : 'py-1.5'} px-1 border-r border-slate-300 font-mono text-[10px] font-bold text-slate-900 tabular-nums flex items-center justify-center ${isApsacsStyle ? 'bg-white' : 'bg-slate-50/40'}`}>
-                        {isApsacsStyle ? `${idx + 1}.` : `(${idx + 1})`}
-                      </div>
-
-                      {anyOptionTooLong ? (
+                    <React.Fragment key={`seg-${segIdx}`}>
+                      {seg.type === 'scenario' && seg.scenarioText && (
                         <div
-                          dir={rowIsRtl ? 'rtl' : undefined}
-                          className={`col-span-5 ${compactLayout ? 'px-2 py-[3px]' : 'px-2.5 py-1.5'} border-r border-slate-300 ${rowIsRtl ? 'text-right' : ''}`}
+                          data-pdf-block="true"
+                          data-pdf-keep-with-next="true"
+                          dir={scenIsRtl ? 'rtl' : undefined}
+                          className={`break-inside-avoid ${compactLayout ? 'px-2.5 py-1.5' : 'px-3 py-2'} ${
+                            isApsacsStyle ? 'bg-slate-100/90' : 'bg-indigo-50/50'
+                          } ${scenIsRtl ? 'text-right' : ''}`}
                         >
-                          <p className={`${compactLayout ? 'text-[10.5px] leading-[1.24] mb-0.5' : 'text-[12.5px] leading-snug mb-1'} font-medium text-slate-950`}>
-                            {q.prompt}
+                          <div className={`${compactLayout ? 'text-[10px]' : 'text-[11px]'} font-bold uppercase tracking-wide text-slate-900`}>
+                            Scenario {seg.scenarioNumber} (Q.{segStartNum}–Q.{segEndNum})
+                            {seg.scenarioTitle ? `: ${seg.scenarioTitle}` : ''}
+                          </div>
+                          <p className={`${compactLayout ? 'text-[10.5px] leading-[1.28]' : 'text-[12px] leading-snug'} font-medium text-slate-900 mt-0.5`}>
+                            {seg.scenarioText}
                           </p>
-                          <div
-                            className={`grid grid-cols-2 gap-x-2.5 ${
-                              compactLayout ? 'gap-y-0 text-[10px]' : 'gap-y-0.5 text-xs'
-                            } text-slate-800`}
-                          >
-                            {q.options.map((opt, optIdx) => {
-                              const letter = String.fromCharCode(65 + optIdx);
-                              return (
-                                <div key={optIdx} className="leading-tight flex items-baseline gap-1">
-                                  <span dir="ltr" className="font-mono font-semibold text-slate-900 shrink-0">
-                                    ({letter})
-                                  </span>
-                                  <span>{opt}</span>
-                                </div>
-                              );
-                            })}
-                          </div>
                         </div>
-                      ) : (
-                        <>
-                          <div
-                            dir={rowIsRtl ? 'rtl' : undefined}
-                            className={`${compactLayout ? 'px-2 py-[3px] text-[10.5px] leading-[1.24]' : 'px-2.5 py-1.5 text-[12.5px] leading-snug'} border-r border-slate-300 font-medium text-slate-950 flex items-center ${rowIsRtl ? 'justify-end text-right' : ''}`}
-                          >
-                            <span>{q.prompt}</span>
-                          </div>
-                          {[0, 1, 2, 3].map((optIdx) => (
-                            <div
-                              key={optIdx}
-                              dir={rowIsRtl ? 'rtl' : undefined}
-                              className={`${compactLayout ? 'px-1 py-[3px] text-[10px] leading-tight' : 'px-1.5 py-1.5 text-[11.5px] leading-snug'} border-r border-slate-300 text-slate-800 flex items-center justify-center text-center break-words`}
-                            >
-                              {q.options[optIdx] ?? ''}
-                            </div>
-                          ))}
-                        </>
                       )}
+                      {seg.items.map(({ q, index: idx }) => {
+                        const rowIsRtl = isRtlSubject || hasRtlScript(q.prompt) || q.options.some((o) => hasRtlScript(o));
+                        const totalOptionChars = q.options.reduce((sum, opt) => sum + opt.trim().length, 0);
+                        const anyOptionTooLong =
+                          q.options.some((opt) => opt.trim().length > 26) || totalOptionChars > 84;
 
-                      <div className={`${isApsacsStyle ? 'bg-white' : 'bg-slate-50/40'} px-1 py-1 flex items-center justify-center gap-1.5`}>
-                        {[0, 1, 2, 3].map((optIdx) => {
-                          const letter = String.fromCharCode(65 + optIdx);
-                          return (
-                            <span
-                              key={optIdx}
-                              className={`${compactLayout ? 'w-[14px] h-[14px] text-[7.5px]' : 'w-[16px] h-[16px] text-[8.5px]'} rounded-full border border-slate-800 bg-white font-mono font-bold text-slate-900 flex items-center justify-center leading-none shrink-0`}
-                            >
-                              {isApsacsStyle ? '' : letter}
-                            </span>
-                          );
-                        })}
-                      </div>
-                    </div>
+                        return (
+                          <div
+                            key={idx}
+                            data-pdf-block="true"
+                            className="break-inside-avoid grid grid-cols-[2.1rem_minmax(0,1.75fr)_minmax(0,0.85fr)_minmax(0,0.85fr)_minmax(0,0.85fr)_minmax(0,0.85fr)_6.3rem] items-stretch"
+                          >
+                            <div className={`${compactLayout ? 'py-[3px]' : 'py-1.5'} px-1 border-r border-slate-300 font-mono text-[10px] font-bold text-slate-900 tabular-nums flex items-center justify-center ${isApsacsStyle ? 'bg-white' : 'bg-slate-50/40'}`}>
+                              {isApsacsStyle ? `${idx + 1}.` : `(${idx + 1})`}
+                            </div>
+
+                            {anyOptionTooLong ? (
+                              <div
+                                dir={rowIsRtl ? 'rtl' : undefined}
+                                className={`col-span-5 ${compactLayout ? 'px-2 py-[3px]' : 'px-2.5 py-1.5'} border-r border-slate-300 ${rowIsRtl ? 'text-right' : ''}`}
+                              >
+                                <p className={`${compactLayout ? 'text-[10.5px] leading-[1.24] mb-0.5' : 'text-[12.5px] leading-snug mb-1'} font-medium text-slate-950`}>
+                                  {q.prompt}
+                                </p>
+                                <div
+                                  className={`grid grid-cols-2 gap-x-2.5 ${
+                                    compactLayout ? 'gap-y-0 text-[10px]' : 'gap-y-0.5 text-xs'
+                                  } text-slate-800`}
+                                >
+                                  {q.options.map((opt, optIdx) => {
+                                    const letter = String.fromCharCode(65 + optIdx);
+                                    return (
+                                      <div key={optIdx} className="leading-tight flex items-baseline gap-1">
+                                        <span dir="ltr" className="font-mono font-semibold text-slate-900 shrink-0">
+                                          ({letter})
+                                        </span>
+                                        <span>{opt}</span>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            ) : (
+                              <>
+                                <div
+                                  dir={rowIsRtl ? 'rtl' : undefined}
+                                  className={`${compactLayout ? 'px-2 py-[3px] text-[10.5px] leading-[1.24]' : 'px-2.5 py-1.5 text-[12.5px] leading-snug'} border-r border-slate-300 font-medium text-slate-950 flex items-center ${rowIsRtl ? 'justify-end text-right' : ''}`}
+                                >
+                                  <span>{q.prompt}</span>
+                                </div>
+                                {[0, 1, 2, 3].map((optIdx) => (
+                                  <div
+                                    key={optIdx}
+                                    dir={rowIsRtl ? 'rtl' : undefined}
+                                    className={`${compactLayout ? 'px-1 py-[3px] text-[10px] leading-tight' : 'px-1.5 py-1.5 text-[11.5px] leading-snug'} border-r border-slate-300 text-slate-800 flex items-center justify-center text-center break-words`}
+                                  >
+                                    {q.options[optIdx] ?? ''}
+                                  </div>
+                                ))}
+                              </>
+                            )}
+
+                            <div className={`${isApsacsStyle ? 'bg-white' : 'bg-slate-50/40'} px-1 py-1 flex items-center justify-center gap-1.5`}>
+                              {[0, 1, 2, 3].map((optIdx) => {
+                                const letter = String.fromCharCode(65 + optIdx);
+                                return (
+                                  <span
+                                    key={optIdx}
+                                    className={`${compactLayout ? 'w-[14px] h-[14px] text-[7.5px]' : 'w-[16px] h-[16px] text-[8.5px]'} rounded-full border border-slate-800 bg-white font-mono font-bold text-slate-900 flex items-center justify-center leading-none shrink-0`}
+                                  >
+                                    {isApsacsStyle ? '' : letter}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </React.Fragment>
                   );
                 })}
               </div>
             ) : (
-              <ol
-                className={
-                  twoColumnMcqs
-                    ? `grid grid-cols-2 gap-x-4 ${compactLayout ? 'gap-y-1' : 'gap-y-3'}`
-                    : compactLayout
-                      ? 'space-y-1'
-                      : 'space-y-3 print:space-y-2.5'
-                }
-              >
-                {questions.map((q, idx) => {
-                  const rowIsRtl = isRtlSubject || hasRtlScript(q.prompt) || q.options.some((o) => hasRtlScript(o));
+              <div className={compactLayout ? 'space-y-1.5' : 'space-y-3'}>
+                {groupMcqsForRender(questions).map((seg, segIdx) => {
+                  const segStartNum = (seg.items[0]?.index ?? 0) + 1;
+                  const segEndNum = (seg.items[seg.items.length - 1]?.index ?? 0) + 1;
+                  const scenIsRtl = isRtlSubject || hasRtlScript(seg.scenarioText);
+
                   return (
-                    <li
-                      key={idx}
-                      data-pdf-block="true"
-                      dir={rowIsRtl ? 'rtl' : undefined}
-                      className={`break-inside-avoid ${rowIsRtl ? 'text-right' : ''}`}
-                    >
-                      <p className={`${compactLayout ? 'text-[11px] leading-[1.25] mb-0.5' : 'text-sm leading-snug mb-1.5'} font-medium text-slate-900`}>
-                        <span dir="ltr" className={`font-mono font-semibold ${rowIsRtl ? 'ml-1' : 'mr-1'} tabular-nums inline-block`}>
-                          {idx + 1}.
-                        </span>
-                        {q.prompt}
-                      </p>
-                      <div className={`grid grid-cols-2 gap-x-3 ${compactLayout ? 'gap-y-0 px-3.5 text-[10.5px]' : 'gap-y-1 px-6 text-sm'} text-slate-800`}>
-                        {q.options.map((opt, optIdx) => {
-                          const letter = String.fromCharCode(65 + optIdx);
+                    <div key={`list-seg-${segIdx}`} className={compactLayout ? 'space-y-1' : 'space-y-2'}>
+                      {seg.type === 'scenario' && seg.scenarioText && (
+                        <div
+                          data-pdf-block="true"
+                          data-pdf-keep-with-next="true"
+                          dir={scenIsRtl ? 'rtl' : undefined}
+                          className={`break-inside-avoid border border-slate-400 rounded-md bg-slate-50 ${
+                            compactLayout ? 'px-2.5 py-1.5' : 'px-3 py-2'
+                          } ${scenIsRtl ? 'text-right' : ''}`}
+                        >
+                          <div className={`${compactLayout ? 'text-[10.5px]' : 'text-xs'} font-bold uppercase tracking-wide text-slate-900`}>
+                            Scenario {seg.scenarioNumber} (Q.{segStartNum}–Q.{segEndNum})
+                            {seg.scenarioTitle ? `: ${seg.scenarioTitle}` : ''}
+                          </div>
+                          <p className={`${compactLayout ? 'text-[10.5px] leading-[1.28]' : 'text-xs leading-snug'} font-medium text-slate-800 mt-0.5`}>
+                            {seg.scenarioText}
+                          </p>
+                        </div>
+                      )}
+                      <ol
+                        className={
+                          twoColumnMcqs
+                            ? `grid grid-cols-2 gap-x-4 ${compactLayout ? 'gap-y-1' : 'gap-y-3'}`
+                            : compactLayout
+                              ? 'space-y-1'
+                              : 'space-y-3 print:space-y-2.5'
+                        }
+                      >
+                        {seg.items.map(({ q, index: idx }) => {
+                          const rowIsRtl = isRtlSubject || hasRtlScript(q.prompt) || q.options.some((o) => hasRtlScript(o));
                           return (
-                            <div key={optIdx} className="leading-tight flex items-start gap-1">
-                              {isOfficialStyle ? (
-                                <span dir="ltr" className="inline-flex items-center justify-center w-3.5 h-3.5 rounded-full border border-slate-900 text-[8px] font-mono font-bold shrink-0 mt-px">
-                                  {letter}
+                            <li
+                              key={idx}
+                              data-pdf-block="true"
+                              dir={rowIsRtl ? 'rtl' : undefined}
+                              className={`break-inside-avoid ${rowIsRtl ? 'text-right' : ''}`}
+                            >
+                              <p className={`${compactLayout ? 'text-[11px] leading-[1.25] mb-0.5' : 'text-sm leading-snug mb-1.5'} font-medium text-slate-900`}>
+                                <span dir="ltr" className={`font-mono font-semibold ${rowIsRtl ? 'ml-1' : 'mr-1'} tabular-nums inline-block`}>
+                                  {idx + 1}.
                                 </span>
-                              ) : (
-                                <span dir="ltr" className="font-mono font-semibold shrink-0">({letter})</span>
-                              )}
-                              <span>{opt}</span>
-                            </div>
+                                {q.prompt}
+                              </p>
+                              <div className={`grid grid-cols-2 gap-x-3 ${compactLayout ? 'gap-y-0 px-3.5 text-[10.5px]' : 'gap-y-1 px-6 text-sm'} text-slate-800`}>
+                                {q.options.map((opt, optIdx) => {
+                                  const letter = String.fromCharCode(65 + optIdx);
+                                  return (
+                                    <div key={optIdx} className="leading-tight flex items-start gap-1">
+                                      {isOfficialStyle ? (
+                                        <span dir="ltr" className="inline-flex items-center justify-center w-3.5 h-3.5 rounded-full border border-slate-900 text-[8px] font-mono font-bold shrink-0 mt-px">
+                                          {letter}
+                                        </span>
+                                      ) : (
+                                        <span dir="ltr" className="font-mono font-semibold shrink-0">({letter})</span>
+                                      )}
+                                      <span>{opt}</span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </li>
                           );
                         })}
-                      </div>
-                    </li>
+                      </ol>
+                    </div>
                   );
                 })}
-              </ol>
+              </div>
             )}
             {isApsacsStyle && (
               <div data-pdf-block="true" className="pt-1.5 flex items-center justify-between text-[10.5px] font-medium text-slate-800">
@@ -1730,6 +1831,34 @@ export function PrintablePaperModal({
         )}
       </div>
       </div>
+
+      {showFourSetsModal && questions.length > 0 && (
+        <McqFourSetsModal
+          title={activeTitle}
+          board={board}
+          schoolName={editSchoolName.trim()}
+          examLabel={editExamLabel.trim()}
+          sessionLabel={editSessionLabel.trim()}
+          paperDate={editPaperDate.trim()}
+          patternLabel={patternLabel}
+          grade={grade}
+          subject={subject}
+          durationMinutes={resolvedSectionATime}
+          marksPerQuestion={marksPerQuestion}
+          negativeMarking={negativeMarking}
+          negativeMarksPerWrong={negativeMarking ? negativeMarksPerWrong : 0}
+          questions={questions}
+          defaultPaperStyle={paperStyle}
+          initialCompactLayout={compactLayout}
+          initialPaperSize={paperSize}
+          initialTwoColumnMcqs={twoColumnMcqs}
+          initialShowOmrGrid={showOmrGrid}
+          initialShowMonogram={showMonogram}
+          initialCustomMonogramUrl={customMonogramUrl}
+          onExportAction={onExportAction}
+          onClose={() => setShowFourSetsModal(false)}
+        />
+      )}
     </div>,
     document.body,
   );
