@@ -2,13 +2,16 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
+  Check,
   Clock,
+  Copy,
   GraduationCap,
   LogOut,
   ShieldAlert,
   ShieldCheck,
   UserCheck,
 } from 'lucide-react';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { useAuth } from '../context/AuthContext';
 import {
   getActiveEditionClass,
@@ -83,7 +86,24 @@ export function RoleAuthPortal({
   const [identifier, setIdentifier] = useState('');
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [unauthorizedDomainHost, setUnauthorizedDomainHost] = useState<string | null>(null);
+  const [copiedHost, setCopiedHost] = useState(false);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  function applyAuthError(err: unknown, fallback: string) {
+    const rawMsg = err instanceof Error ? err.message : fallback;
+    const code = (err as { code?: string } | null)?.code ?? '';
+    if (code === 'auth/unauthorized-domain' || rawMsg.includes('auth/unauthorized-domain')) {
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      setUnauthorizedDomainHost(host || 'your-site.netlify.app');
+      setErrorMsg(
+        `This website domain (${host || 'current domain'}) is not authorized yet in Firebase Authentication.`,
+      );
+      return;
+    }
+    setUnauthorizedDomainHost(null);
+    setErrorMsg(rawMsg || fallback);
+  }
 
   useEffect(() => {
     if (singleLockedGrade) {
@@ -127,6 +147,7 @@ export function RoleAuthPortal({
   async function handleLoginSubmit(e: React.FormEvent) {
     e.preventDefault();
     setErrorMsg(null);
+    setUnauthorizedDomainHost(null);
     setInfoMsg(null);
     setBusy(true);
     try {
@@ -140,7 +161,7 @@ export function RoleAuthPortal({
         }
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Sign-in failed. Please try again.');
+      applyAuthError(err, 'Sign-in failed. Please try again.');
     } finally {
       setBusy(false);
     }
@@ -149,6 +170,7 @@ export function RoleAuthPortal({
   async function handleRegisterSubmit(e: React.FormEvent) {
     e.preventDefault();
     setErrorMsg(null);
+    setUnauthorizedDomainHost(null);
     setInfoMsg(null);
 
     if (portalRole === 'admin') return;
@@ -182,7 +204,7 @@ export function RoleAuthPortal({
         );
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Registration failed.');
+      applyAuthError(err, 'Registration failed.');
     } finally {
       setBusy(false);
     }
@@ -584,9 +606,56 @@ export function RoleAuthPortal({
             )}
 
             {errorMsg && (
-              <div className="mb-5 p-3.5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800 flex items-start gap-2.5">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{errorMsg}</span>
+              <div className="mb-5 p-3.5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800 space-y-2.5">
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{errorMsg}</span>
+                </div>
+                {unauthorizedDomainHost && (
+                  <div className="pl-6 space-y-2 text-xs text-red-900">
+                    <p>
+                      Active Firebase Project in this build:{' '}
+                      <code className="px-1.5 py-0.5 bg-white border border-red-200 rounded font-mono font-bold text-red-950">
+                        {firebaseConfig.projectId}
+                      </code>{' '}
+                      (<span className="font-mono">{firebaseConfig.authDomain}</span>)
+                    </p>
+                    <p>
+                      1) If this is NOT your new Firebase project, update{' '}
+                      <code className="font-mono font-semibold">firebase-applet-config.json</code> on GitHub with your new project&apos;s config.
+                      <br />
+                      2) Otherwise, open Firebase Console for{' '}
+                      <strong>{firebaseConfig.projectId}</strong> →{' '}
+                      <strong>Authentication → Settings → Authorized domains</strong> → click{' '}
+                      <strong>Add domain</strong> and paste:
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <code className="px-2 py-1 bg-white border border-red-200 rounded font-mono text-red-950 select-all">
+                        {unauthorizedDomainHost}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(unauthorizedDomainHost);
+                          setCopiedHost(true);
+                          setTimeout(() => setCopiedHost(false), 2000);
+                        }}
+                        className="px-2 py-1 text-[11px] font-semibold bg-white border border-red-300 hover:bg-red-100 rounded inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        {copiedHost ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                        {copiedHost ? 'Copied' : 'Copy Domain'}
+                      </button>
+                      <a
+                        href={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-2 py-1 text-[11px] font-semibold text-white bg-red-700 hover:bg-red-800 rounded"
+                      >
+                        Open Firebase Authorized Domains
+                      </a>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
