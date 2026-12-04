@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
+import { MathJaxContext } from 'better-react-mathjax';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AdminDashboard } from './components/AdminDashboard';
+import { MathJaxReadyContext, MathJaxRuntimeStatus } from './components/MathText';
 import { PortalGateway } from './components/PortalGateway';
 import { RoleAuthPortal } from './components/RoleAuthPortal';
 import { StudentDashboard } from './components/StudentDashboard';
 import { TeacherDashboard } from './components/TeacherDashboard';
+import { MATHJAX_SCRIPT_URL, mathJaxConfig } from './mathConfig';
 import {
   getActiveEditionBoard,
   getActiveEditionClass,
@@ -134,9 +137,22 @@ function AppContent() {
 }
 
 export default function App() {
+  const [mathJaxStatus, setMathJaxStatus] = useState<MathJaxRuntimeStatus>('loading');
+
   return (
-    <AuthProvider>
-      <AppContent />
-    </AuthProvider>
+    <MathJaxContext
+      version={3}
+      config={mathJaxConfig}
+      src={MATHJAX_SCRIPT_URL}
+      onStartup={() => setMathJaxStatus('ready')}
+      onLoad={() => setMathJaxStatus((prev) => (prev === 'error' ? 'error' : 'ready'))}
+      onError={() => setMathJaxStatus('error')}
+    >
+      <MathJaxReadyContext.Provider value={mathJaxStatus}>
+        <AuthProvider>
+          <AppContent />
+        </AuthProvider>
+      </MathJaxReadyContext.Provider>
+    </MathJaxContext>
   );
 }

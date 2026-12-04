@@ -7,6 +7,7 @@ import {
   Download,
   Eye,
   FilePlus2,
+  FileSpreadsheet,
   FileText,
   GraduationCap,
   Layers,
@@ -40,6 +41,7 @@ import {
   deleteMCQTest,
   deleteTestAttempt,
   pauseOrResumeAdmin,
+  recordTeacherActivity,
   releaseAttemptResult,
   revokeAdminAccess,
   saveSystemSettings,
@@ -93,6 +95,15 @@ import {
   buildStudentPerformanceReport,
   getEffectiveTestEndMs,
 } from '../utils/studentRecord';
+import {
+  ExcelResultExportRow,
+  TimeOfDaySlot,
+  exportTestResultsToExcel,
+  formatPaperTimeSlot,
+  getTestStartTimestampMs,
+  matchesTimeOfDaySlot,
+  toLocalDateInputValue,
+} from '../utils/excelExport';
 
 function parseTimestampMs(value: unknown): number | null {
   if (!value) return null;
@@ -147,7 +158,11 @@ export function AdminDashboard() {
   const [resultsClassFilter, setResultsClassFilter] = useState<GradeLevel | 'All'>(
     singleLockedGrade ?? 'All',
   );
+  const [resultsSubjectFilter, setResultsSubjectFilter] = useState<string>('All');
+  const [resultsDateFilter, setResultsDateFilter] = useState<string>('');
+  const [resultsTimeSlotFilter, setResultsTimeSlotFilter] = useState<TimeOfDaySlot>('all');
   const [resultsTestFilter, setResultsTestFilter] = useState<string>('all');
+  const [resultsSearchQuery, setResultsSearchQuery] = useState<string>('');
   const [resultsAttendanceFilter, setResultsAttendanceFilter] = useState<
     'all' | 'present' | 'absent' | 'cancelled'
   >('all');
@@ -419,22 +434,193 @@ export function AdminDashboard() {
     [users],
   );
 
-  const resultsTestsDropdownOptions = useMemo(() => {
-    if (resultsClassFilter === 'All') return conductedTests;
-    return conductedTests.filter((t) => {
-      const allowed =
-        t.allowedGrades && t.allowedGrades.length > 0 ? t.allowedGrades : [t.grade];
-      return allowed.some((g) => String(g).trim() === resultsClassFilter);
+  const resultsSubjectOptions = useMemo(() => {
+    const set = new Set<string>();
+    conductedTests.forEach((t) => {
+      if (resultsClassFilter !== 'All') {
+        const allowed =
+          t.allowedGrades && t.allowedGrades.length > 0 ? t.allowedGrades : [t.grade];
+        if (!allowed.some((g) => String(g).trim() === resultsClassFilter)) return;
+      }
+      if (t.subject) set.add(t.subject);
     });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [conductedTests, resultsClassFilter]);
+
+  const resultsTestsDropdownOptions = useMemo(() => {
+    return conductedTests
+      .filter((t) => {
+        if (resultsClassFilter !== 'All') {
+          const allowed =
+            t.allowedGrades && t.allowedGrades.length > 0 ? t.allowedGrades : [t.grade];
+          if (!allowed.some((g) => String(g).trim() === resultsClassFilter)) return false;
+        }
+        if (resultsSubjectFilter !== 'All' && t.subject !== resultsSubjectFilter) {
+          return false;
+        }
+        if (resultsDateFilter) {
+          const startDate = toLocalDateInputValue(getTestStartTimestampMs(t));
+          if (startDate !== resultsDateFilter) return false;
+        }
+        if (!matchesTimeOfDaySlot(t, resultsTimeSlotFilter)) {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => (getTestStartTimestampMs(b) ?? 0) - (getTestStartTimestampMs(a) ?? 0));
+  }, [
+    conductedTests,
+    resultsClassFilter,
+    resultsSubjectFilter,
+    resultsDateFilter,
+    resultsTimeSlotFilter,
+  ]);
 
   const selectedTestObj = useMemo(
     () =>
       resultsTestFilter === 'all'
         ? null
-        : conductedTests.find((t) => t.id === resultsTestFilter) ?? null,
-    [conductedTests, resultsTestFilter],
+        : resultsTestsDropdownOptions.find((t) => t.id === resultsTestFilter) ?? null,
+    [resultsTestsDropdownOptions, resultsTestFilter],
   );
+
+  useEffect(() => {
+    if (
+      resultsTestFilter !== 'all' &&
+      !resultsTestsDropdownOptions.some((t) => t.id === resultsTestFilter)
+    ) {
+      setResultsTestFilter('all');
+    }
+  }, [resultsTestFilter, resultsTestsDropdownOptions]);
+
+  const conductedTestById = useMemo(
+    () => new Map(conductedTests.map((t) => [t.id, t])),
+    [conductedTests],
+  );
+
+  const selectedTestNotAppearedRows = useMemo(() => {
+    if (!selectedTestObj) return [];
+    const attemptedStudentIds = new Set(
+      attempts
+        .filter((a) => a.testId === selectedTestObj.id)
+        .map((a) => a.studentId),
+    );
+    const allowed =
+      selectedTestObj.allowedGrades && selectedTestObj.allowedGrades.length > 0
+        ? selectedTestObj.allowedGrades
+        : [selectedTestObj.grade];
+    const allowedSet = new Set(allowed.map((g) => String(g).trim()));
+    const mcqCount = selectedTestObj.questions?.length ?? selectedTestObj.questionCount ?? 0;
+    const totalMarks = Math.round(mcqCount * (selectedTestObj.marksPerQuestion ?? 1) * 100) / 100;
+    const endMs = getEffectiveTestEndMs(selectedTestObj);
+    const isClosed =
+      !selectedTestObj.isActive || (endMs !== null && nowMs > endMs);
+    const referenceMs = endMs ?? getTestStartTimestampMs(selectedTestObj) ?? nowMs;
+
+    return approvedStudents
+      .filter((student) => {
+        const sg = String(student.grade).trim();
+        const matchesTest = isSingleStudentGrade(sg) && allowedSet.has(sg);
+        const matchesClassFilter =
+          resultsClassFilter === 'All' || sg === resultsClassFilter;
+        return matchesTest && matchesClassFilter && !attemptedStudentIds.has(student.uid);
+      })
+      .map((student) => ({
+        key: `absent_${selectedTestObj.id}_${student.uid}`,
+        test: selectedTestObj,
+        student,
+        endMs: referenceMs,
+        totalMarks,
+        isLivePending: !isClosed,
+      }))
+      .sort((a, b) => a.student.fullName.localeCompare(b.student.fullName));
+  }, [selectedTestObj, attempts, approvedStudents, resultsClassFilter, nowMs]);
+
+  const matchingScopedAttempts = useMemo(() => {
+    const allowedTestIds = new Set(resultsTestsDropdownOptions.map((t) => t.id));
+    const hasExtraTestFilter =
+      Boolean(resultsDateFilter) ||
+      resultsSubjectFilter !== 'All' ||
+      resultsTimeSlotFilter !== 'all';
+    return attempts.filter((a) => {
+      const matchesClass =
+        resultsClassFilter === 'All' || String(a.grade).trim() === resultsClassFilter;
+      if (!matchesClass) return false;
+      if (resultsSubjectFilter !== 'All' && a.subject !== resultsSubjectFilter) {
+        return false;
+      }
+      if (resultsTestFilter !== 'all') {
+        return a.testId === resultsTestFilter;
+      }
+      if (hasExtraTestFilter) {
+        if (allowedTestIds.has(a.testId)) return true;
+        const parentTest = conductedTestById.get(a.testId);
+        if (parentTest) {
+          if (
+            resultsDateFilter &&
+            toLocalDateInputValue(getTestStartTimestampMs(parentTest)) !== resultsDateFilter
+          ) {
+            return false;
+          }
+          if (!matchesTimeOfDaySlot(parentTest, resultsTimeSlotFilter)) {
+            return false;
+          }
+          return true;
+        }
+        if (
+          resultsDateFilter &&
+          toLocalDateInputValue(parseTimestampMs(a.submittedAt)) !== resultsDateFilter
+        ) {
+          return false;
+        }
+        return resultsTimeSlotFilter === 'all';
+      }
+      return true;
+    });
+  }, [
+    attempts,
+    resultsClassFilter,
+    resultsSubjectFilter,
+    resultsTestFilter,
+    resultsDateFilter,
+    resultsTimeSlotFilter,
+    resultsTestsDropdownOptions,
+    conductedTestById,
+  ]);
+
+  const matchingScopedAbsentRecords = useMemo(() => {
+    if (selectedTestObj) return selectedTestNotAppearedRows;
+    const allowedTestIds = new Set(resultsTestsDropdownOptions.map((t) => t.id));
+    const hasExtraTestFilter =
+      Boolean(resultsDateFilter) ||
+      resultsSubjectFilter !== 'All' ||
+      resultsTimeSlotFilter !== 'all';
+    return absentRecords
+      .filter((rec) => {
+        const studentGrade = String(rec.student.grade).trim();
+        const allowed =
+          rec.test.allowedGrades && rec.test.allowedGrades.length > 0
+            ? rec.test.allowedGrades
+            : [rec.test.grade];
+        const matchesClass =
+          resultsClassFilter === 'All' ||
+          studentGrade === resultsClassFilter ||
+          allowed.some((g) => String(g).trim() === resultsClassFilter);
+        if (!matchesClass) return false;
+        if (hasExtraTestFilter && !allowedTestIds.has(rec.test.id)) return false;
+        return true;
+      })
+      .map((rec) => ({ ...rec, isLivePending: false }));
+  }, [
+    selectedTestObj,
+    selectedTestNotAppearedRows,
+    absentRecords,
+    resultsClassFilter,
+    resultsSubjectFilter,
+    resultsDateFilter,
+    resultsTimeSlotFilter,
+    resultsTestsDropdownOptions,
+  ]);
 
   const resultsSummary = useMemo(() => {
     const classStudents =
@@ -464,39 +650,61 @@ export function AdminDashboard() {
     );
     const closedTestsCount = matchingTests.filter((t) => {
       const endMs = getEffectiveTestEndMs(t);
-      return t.isActive && endMs !== null && nowMs > endMs;
+      return !t.isActive || (endMs !== null && nowMs > endMs);
     }).length;
 
-    const matchingAttempts = attempts.filter((a) => {
-      const matchesClass =
-        resultsClassFilter === 'All' || String(a.grade).trim() === resultsClassFilter;
-      const matchesTest =
-        resultsTestFilter === 'all' || a.testId === resultsTestFilter;
-      return matchesClass && matchesTest;
-    });
+    const presentAttempts = matchingScopedAttempts.filter((a) => !a.autoCancelled);
+    const cancelledCount = matchingScopedAttempts.filter((a) => a.autoCancelled).length;
+    const presentCount = presentAttempts.length;
+    const absentClosedCount = matchingScopedAbsentRecords.filter((r) => !r.isLivePending).length;
+    const notAppearedLiveCount = matchingScopedAbsentRecords.filter((r) => r.isLivePending).length;
+    const absentCount = matchingScopedAbsentRecords.length;
 
-    const matchingAbsents = absentRecords.filter((rec) => {
-      const studentGrade = String(rec.student.grade).trim();
-      const allowed =
-        rec.test.allowedGrades && rec.test.allowedGrades.length > 0
-          ? rec.test.allowedGrades
-          : [rec.test.grade];
-      const matchesClass =
-        resultsClassFilter === 'All' ||
-        studentGrade === resultsClassFilter ||
-        allowed.some((g) => String(g).trim() === resultsClassFilter);
-      const matchesTest =
-        resultsTestFilter === 'all' || rec.test.id === resultsTestFilter;
-      return matchesClass && matchesTest;
-    });
+    const passingThreshold = systemSettings.passingPercentage;
+    const passCount = presentAttempts.filter((a) => (a.percentage ?? 0) >= passingThreshold).length;
+    const failAppearedCount = presentCount - passCount;
+    const averagePercentage =
+      presentCount > 0
+        ? Math.round(
+            (presentAttempts.reduce((sum, a) => sum + (a.percentage ?? 0), 0) / presentCount) * 10,
+          ) / 10
+        : 0;
+    const highestPercentage =
+      presentCount > 0
+        ? Math.max(...presentAttempts.map((a) => a.percentage ?? 0))
+        : 0;
+    const lowestPercentage =
+      presentCount > 0
+        ? Math.min(...presentAttempts.map((a) => a.percentage ?? 0))
+        : 0;
+
+    const attendanceDenominator =
+      selectedTestObj !== null
+        ? classStudents
+        : presentCount + cancelledCount + absentCount;
+    const attendanceRatePercentage =
+      attendanceDenominator > 0
+        ? Math.min(
+            100,
+            Math.round(((presentCount + cancelledCount) / attendanceDenominator) * 1000) / 10,
+          )
+        : 0;
 
     return {
       classStudents,
       totalTestsConducted: matchingTests.length,
       closedTestsCount,
-      presentCount: matchingAttempts.filter((a) => !a.autoCancelled).length,
-      cancelledCount: matchingAttempts.filter((a) => a.autoCancelled).length,
-      absentCount: matchingAbsents.length,
+      presentCount,
+      cancelledCount,
+      absentCount,
+      absentClosedCount,
+      notAppearedLiveCount,
+      passCount,
+      failAppearedCount,
+      averagePercentage,
+      highestPercentage,
+      lowestPercentage,
+      attendanceRatePercentage,
     };
   }, [
     selectedTestObj,
@@ -505,8 +713,9 @@ export function AdminDashboard() {
     resultsTestsDropdownOptions,
     resultsTestFilter,
     nowMs,
-    attempts,
-    absentRecords,
+    matchingScopedAttempts,
+    matchingScopedAbsentRecords,
+    systemSettings.passingPercentage,
   ]);
 
   const unifiedResultAttendanceRows = useMemo(() => {
@@ -520,21 +729,25 @@ export function AdminDashboard() {
           student: UserAccount;
           endMs: number;
           totalMarks: number;
+          isLivePending: boolean;
         };
 
     const rows: AdminRow[] = [];
+    const searchLower = resultsSearchQuery.trim().toLowerCase();
 
     if (resultsAttendanceFilter !== 'absent') {
-      attempts.forEach((a) => {
-        const matchesClass =
-          resultsClassFilter === 'All' || String(a.grade).trim() === resultsClassFilter;
-        const matchesTest =
-          resultsTestFilter === 'all' || a.testId === resultsTestFilter;
-        if (!matchesClass || !matchesTest) return;
-
+      matchingScopedAttempts.forEach((a) => {
         const kind = a.autoCancelled ? 'cancelled' : 'present';
         if (resultsAttendanceFilter !== 'all' && resultsAttendanceFilter !== kind) {
           return;
+        }
+        if (searchLower) {
+          const hit =
+            a.studentName.toLowerCase().includes(searchLower) ||
+            (a.studentIdentifier || '').toLowerCase().includes(searchLower) ||
+            a.testTitle.toLowerCase().includes(searchLower) ||
+            a.subject.toLowerCase().includes(searchLower);
+          if (!hit) return;
         }
         rows.push({
           kind,
@@ -546,20 +759,15 @@ export function AdminDashboard() {
     }
 
     if (resultsAttendanceFilter === 'all' || resultsAttendanceFilter === 'absent') {
-      absentRecords.forEach((rec) => {
-        const studentGrade = String(rec.student.grade).trim();
-        const allowed =
-          rec.test.allowedGrades && rec.test.allowedGrades.length > 0
-            ? rec.test.allowedGrades
-            : [rec.test.grade];
-        const matchesClass =
-          resultsClassFilter === 'All' ||
-          studentGrade === resultsClassFilter ||
-          allowed.some((g) => String(g).trim() === resultsClassFilter);
-        const matchesTest =
-          resultsTestFilter === 'all' || rec.test.id === resultsTestFilter;
-        if (!matchesClass || !matchesTest) return;
-
+      matchingScopedAbsentRecords.forEach((rec) => {
+        if (searchLower) {
+          const hit =
+            rec.student.fullName.toLowerCase().includes(searchLower) ||
+            (rec.student.identifier || '').toLowerCase().includes(searchLower) ||
+            rec.test.title.toLowerCase().includes(searchLower) ||
+            rec.test.subject.toLowerCase().includes(searchLower);
+          if (!hit) return;
+        }
         rows.push({
           kind: 'absent',
           key: rec.key,
@@ -568,6 +776,7 @@ export function AdminDashboard() {
           student: rec.student,
           endMs: rec.endMs,
           totalMarks: rec.totalMarks,
+          isLivePending: rec.isLivePending,
         });
       });
     }
@@ -575,12 +784,111 @@ export function AdminDashboard() {
     rows.sort((a, b) => b.sortMs - a.sortMs);
     return rows;
   }, [
-    attempts,
-    absentRecords,
-    resultsClassFilter,
-    resultsTestFilter,
+    matchingScopedAttempts,
+    matchingScopedAbsentRecords,
     resultsAttendanceFilter,
+    resultsSearchQuery,
   ]);
+
+  function handleExportResultsExcel() {
+    const passPct = systemSettings.passingPercentage;
+    const exportRows: ExcelResultExportRow[] = [];
+
+    const sortedAttempts = [...matchingScopedAttempts].sort((a, b) => {
+      if (Boolean(a.autoCancelled) !== Boolean(b.autoCancelled)) {
+        return a.autoCancelled ? 1 : -1;
+      }
+      return (b.percentage ?? 0) - (a.percentage ?? 0);
+    });
+
+    sortedAttempts.forEach((a) => {
+      const parentTest = conductedTestById.get(a.testId);
+      const breakdown = getAttemptBreakdown(a);
+      const obtained = Math.round((a.obtainedMarks ?? a.score ?? 0) * 100) / 100;
+      const total = Math.round((a.totalMarks ?? a.totalQuestions ?? 0) * 100) / 100;
+      const pct = a.percentage ?? 0;
+      const isCancelled = Boolean(a.autoCancelled);
+      const submittedMs = parseTimestampMs(a.submittedAt);
+
+      exportRows.push({
+        rollNo: a.studentIdentifier || a.studentId.slice(0, 8),
+        studentName: a.studentName,
+        grade: a.grade,
+        subject: a.subject,
+        paperTitle: a.testTitle,
+        paperTime: parentTest ? formatPaperTimeSlot(parentTest) : '-',
+        attendanceStatus: isCancelled ? 'Cancelled' : 'Present',
+        obtainedMarks: obtained,
+        totalMarks: total,
+        percentage: pct,
+        passStatus: isCancelled ? 'Cancelled' : pct >= passPct ? 'Pass' : 'Fail',
+        correctCount: breakdown.correct,
+        wrongCount: breakdown.wrong,
+        skippedCount: breakdown.skipped,
+        releaseStatus: a.resultReleased ? 'Released' : 'Held',
+        timestampLabel: submittedMs ? new Date(submittedMs).toLocaleString() : '-',
+      });
+    });
+
+    matchingScopedAbsentRecords.forEach((rec) => {
+      const totalQs = rec.test.questionCount || rec.test.questions?.length || 0;
+      exportRows.push({
+        rollNo: rec.student.identifier || rec.student.uid.slice(0, 8),
+        studentName: rec.student.fullName,
+        grade: rec.student.grade,
+        subject: rec.test.subject,
+        paperTitle: rec.test.title,
+        paperTime: formatPaperTimeSlot(rec.test),
+        attendanceStatus: rec.isLivePending ? 'Not Appeared Yet' : 'Absent',
+        obtainedMarks: 0,
+        totalMarks: rec.totalMarks,
+        percentage: 0,
+        passStatus: rec.isLivePending ? 'Pending' : 'Absent',
+        correctCount: 0,
+        wrongCount: 0,
+        skippedCount: totalQs,
+        releaseStatus: rec.isLivePending ? 'Test Still Open' : 'Marked Absent',
+        timestampLabel: rec.endMs ? new Date(rec.endMs).toLocaleString() : '-',
+      });
+    });
+
+    const classLabel =
+      resultsClassFilter === 'All'
+        ? isRestrictedEdition
+          ? `All ${editionBadge}`
+          : 'All Classes'
+        : GRADE_LABELS[resultsClassFilter];
+
+    exportTestResultsToExcel({
+      filenameBase: selectedTestObj
+        ? `Result_${selectedTestObj.grade}_${selectedTestObj.subject}_${selectedTestObj.title}`
+        : `Result_Sheet_${resultsClassFilter === 'All' ? 'All_Classes' : resultsClassFilter}`,
+      classLabel,
+      dateLabel: resultsDateFilter || 'All Dates',
+      paperTitle: selectedTestObj ? selectedTestObj.title : 'All Selected Papers',
+      paperTimeLabel: selectedTestObj
+        ? formatPaperTimeSlot(selectedTestObj)
+        : resultsDateFilter || 'All Dates & Times',
+      subjectLabel: selectedTestObj ? selectedTestObj.subject : 'All Subjects',
+      passingPercentage: passPct,
+      includeAbsentSummary: true,
+      summary: {
+        totalEnrolledStudents: resultsSummary.classStudents,
+        totalTestsCount: resultsSummary.totalTestsConducted,
+        presentCount: resultsSummary.presentCount,
+        cancelledCount: resultsSummary.cancelledCount,
+        absentCount: resultsSummary.absentClosedCount,
+        notAppearedLiveCount: resultsSummary.notAppearedLiveCount,
+        passCount: resultsSummary.passCount,
+        failAppearedCount: resultsSummary.failAppearedCount,
+        averagePercentage: resultsSummary.averagePercentage,
+        highestPercentage: resultsSummary.highestPercentage,
+        lowestPercentage: resultsSummary.lowestPercentage,
+        attendanceRatePercentage: resultsSummary.attendanceRatePercentage,
+      },
+      rows: exportRows,
+    });
+  }
 
   const selectedStudentReport = useMemo(() => {
     if (!selectedStudentId) return null;
@@ -611,6 +919,7 @@ export function AdminDashboard() {
       uid: string;
       name: string;
       email: string;
+      role: 'teacher' | 'admin';
       status: AccountStatus | 'external';
       grade: GradeLevel | 'All';
       subject: string;
@@ -627,17 +936,19 @@ export function AdminDashboard() {
     }
 
     const map = new Map<string, TeacherSummaryRow>();
+    const usersByUid = new Map(users.map((u) => [u.uid, u]));
 
     users
-      .filter((u) => u.role === 'teacher')
+      .filter((u) => u.role === 'teacher' || u.role === 'admin')
       .forEach((u) => {
         map.set(u.uid, {
           uid: u.uid,
           name: u.fullName,
           email: u.email,
+          role: u.role === 'admin' ? 'admin' : 'teacher',
           status: u.status,
           grade: u.grade,
-          subject: u.subject,
+          subject: u.subject || (u.role === 'admin' ? 'All Subjects' : ''),
           identifier: u.identifier,
           generatedCount: 0,
           pdfDownloadCount: 0,
@@ -651,8 +962,30 @@ export function AdminDashboard() {
         });
       });
 
+    if (firebaseUser && !map.has(firebaseUser.uid)) {
+      map.set(firebaseUser.uid, {
+        uid: firebaseUser.uid,
+        name: userProfile?.fullName?.trim() || 'Administrator',
+        email: firebaseUser.email || userProfile?.email || '',
+        role: 'admin',
+        status: userProfile?.status || 'approved',
+        grade: userProfile?.grade || 'All',
+        subject: userProfile?.subject || 'All Subjects',
+        identifier: userProfile?.identifier || '',
+        generatedCount: 0,
+        pdfDownloadCount: 0,
+        wordDownloadCount: 0,
+        publishedEventCount: 0,
+        draftSavedCount: 0,
+        liveBankTotal: 0,
+        liveActiveCount: 0,
+        totalActions: 0,
+        lastActivityMs: 0,
+      });
+    }
+
     conductedTests
-      .filter((t) => t.createdByRole === 'teacher')
+      .filter((t) => t.createdByRole === 'teacher' || t.createdByRole === 'admin')
       .forEach((t) => {
         const existingRow = map.get(t.createdBy);
         const testMs = parseTimestampMs(t.createdAt) ?? 0;
@@ -663,14 +996,21 @@ export function AdminDashboard() {
             existingRow.lastActivityMs = testMs;
           }
         } else {
+          const matchedUser = usersByUid.get(t.createdBy);
+          const inferredRole: 'teacher' | 'admin' =
+            matchedUser?.role === 'admin' || t.createdByRole === 'admin' ? 'admin' : 'teacher';
           map.set(t.createdBy, {
             uid: t.createdBy,
-            name: t.createdByName || 'Teacher',
-            email: '',
-            status: 'external',
+            name:
+              t.createdByName ||
+              matchedUser?.fullName ||
+              (inferredRole === 'admin' ? 'Administrator' : 'Teacher'),
+            email: matchedUser?.email || '',
+            role: inferredRole,
+            status: matchedUser?.status || 'external',
             grade: t.grade,
             subject: t.subject,
-            identifier: '',
+            identifier: matchedUser?.identifier || '',
             generatedCount: 0,
             pdfDownloadCount: 0,
             wordDownloadCount: 0,
@@ -687,14 +1027,25 @@ export function AdminDashboard() {
     teacherActivities.forEach((act) => {
       let row = map.get(act.teacherId);
       if (!row) {
+        const matchedUser = usersByUid.get(act.teacherId);
+        const inferredRole: 'teacher' | 'admin' =
+          matchedUser?.role === 'admin' ||
+          act.teacherId === firebaseUser?.uid ||
+          isMainAdminEmail(act.teacherEmail)
+            ? 'admin'
+            : 'teacher';
         row = {
           uid: act.teacherId,
-          name: act.teacherName || 'Teacher',
-          email: act.teacherEmail || '',
-          status: 'external',
+          name:
+            act.teacherName ||
+            matchedUser?.fullName ||
+            (inferredRole === 'admin' ? 'Administrator' : 'Teacher'),
+          email: act.teacherEmail || matchedUser?.email || '',
+          role: inferredRole,
+          status: matchedUser?.status || 'external',
           grade: act.grade,
           subject: act.subject,
-          identifier: '',
+          identifier: matchedUser?.identifier || '',
           generatedCount: 0,
           pdfDownloadCount: 0,
           wordDownloadCount: 0,
@@ -726,12 +1077,14 @@ export function AdminDashboard() {
     const summaries = Array.from(map.values()).sort((a, b) => {
       if (b.totalActions !== a.totalActions) return b.totalActions - a.totalActions;
       if (b.liveBankTotal !== a.liveBankTotal) return b.liveBankTotal - a.liveBankTotal;
+      if (a.role !== b.role) return a.role === 'admin' ? -1 : 1;
       return a.name.localeCompare(b.name);
     });
 
     const totals = summaries.reduce(
       (acc, s) => {
-        if (s.status === 'approved') acc.approvedTeachers += 1;
+        if (s.role === 'teacher' && s.status === 'approved') acc.approvedTeachers += 1;
+        if (s.role === 'admin') acc.adminCount += 1;
         acc.generated += s.generatedCount;
         acc.pdfDownloads += s.pdfDownloadCount;
         acc.wordDownloads += s.wordDownloadCount;
@@ -742,6 +1095,7 @@ export function AdminDashboard() {
       },
       {
         approvedTeachers: 0,
+        adminCount: 0,
         generated: 0,
         pdfDownloads: 0,
         wordDownloads: 0,
@@ -757,7 +1111,8 @@ export function AdminDashboard() {
           (s) =>
             s.name.toLowerCase().includes(searchLower) ||
             s.email.toLowerCase().includes(searchLower) ||
-            s.subject.toLowerCase().includes(searchLower),
+            s.subject.toLowerCase().includes(searchLower) ||
+            s.role.toLowerCase().includes(searchLower),
         )
       : summaries;
 
@@ -777,7 +1132,16 @@ export function AdminDashboard() {
     });
 
     return { summaries, filteredSummaries, summaryByUid, totals, filteredLogs };
-  }, [users, conductedTests, teacherActivities, teacherFilterId, teacherActionFilter, teacherSearchQuery]);
+  }, [
+    users,
+    conductedTests,
+    teacherActivities,
+    teacherFilterId,
+    teacherActionFilter,
+    teacherSearchQuery,
+    firebaseUser,
+    userProfile,
+  ]);
 
   async function handleSaveSettings(e: React.FormEvent) {
     e.preventDefault();
@@ -1002,7 +1366,7 @@ export function AdminDashboard() {
                   : 'border-transparent text-slate-600 hover:text-slate-900'
               }`}
             >
-              Teacher Records ({teacherActivities.length})
+              Paper &amp; Faculty Records ({teacherActivities.length})
             </button>
           </nav>
 
@@ -1073,7 +1437,7 @@ export function AdminDashboard() {
                 : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
             }`}
           >
-            Teacher Records ({teacherActivities.length} Activities)
+            Paper &amp; Faculty Records ({teacherActivities.length} Activities)
           </button>
         </nav>
 
@@ -1147,6 +1511,18 @@ export function AdminDashboard() {
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab('results')}
+              className={`px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors border ${
+                activeTab === 'results'
+                  ? 'bg-slate-900 border-slate-900 text-white'
+                  : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-800'
+              }`}
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              Class Results &amp; Excel
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('teachers')}
               className={`px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors border ${
                 activeTab === 'teachers'
@@ -1155,7 +1531,7 @@ export function AdminDashboard() {
               }`}
             >
               <GraduationCap className="w-4 h-4" />
-              Teacher Records ({teacherActivities.length})
+              Paper &amp; Faculty Records ({teacherActivities.length})
             </button>
             <button
               type="button"
@@ -2006,6 +2382,25 @@ export function AdminDashboard() {
                             <div className="flex flex-wrap items-center justify-end gap-1.5 min-w-[235px] max-w-[290px] ml-auto">
                               <button
                                 type="button"
+                                onClick={() => {
+                                  setResultsClassFilter(
+                                    singleLockedGrade ?? t.grade,
+                                  );
+                                  setResultsSubjectFilter('All');
+                                  setResultsDateFilter('');
+                                  setResultsTimeSlotFilter('all');
+                                  setResultsAttendanceFilter('all');
+                                  setResultsSearchQuery('');
+                                  setResultsTestFilter(t.id);
+                                  setActiveTab('results');
+                                }}
+                                className="px-2 py-1 text-xs font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-md inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                                title="View Present, Absent, Percentage and Download Excel sheet for this paper"
+                              >
+                                <FileSpreadsheet className="w-3.5 h-3.5" /> Result / Excel
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() =>
                                   setSchedulingState({
                                     test: t,
@@ -2091,32 +2486,23 @@ export function AdminDashboard() {
         {activeTab === 'results' && (
           <div className="space-y-5">
             {/* Class & Test Attendance Summary Strip */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
               <div className="bg-white border border-blue-200 rounded-xl p-4 shadow-xs">
                 <p className="text-xs font-medium text-slate-500">
                   {resultsClassFilter === 'All'
                     ? 'Total Approved Students'
-                    : `Students in ${GRADE_LABELS[resultsClassFilter]}`}
+                    : `Enrolled (${GRADE_LABELS[resultsClassFilter]})`}
                 </p>
                 <p className="font-display text-2xl font-bold text-blue-800 tabular-nums mt-1">
                   {resultsSummary.classStudents}
                 </p>
-              </div>
-              <div className="bg-white border border-indigo-200 rounded-xl p-4 shadow-xs">
-                <p className="text-xs font-medium text-slate-500">
-                  {resultsClassFilter === 'All'
-                    ? 'Tests Conducted (All Classes)'
-                    : `Tests for ${GRADE_LABELS[resultsClassFilter]}`}
-                </p>
-                <p className="font-display text-2xl font-bold text-indigo-800 tabular-nums mt-1">
-                  {resultsSummary.totalTestsConducted}
-                  <span className="text-xs font-medium text-slate-500 ml-1.5">
-                    ({resultsSummary.closedTestsCount} Closed)
-                  </span>
+                <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                  {resultsSummary.totalTestsConducted} Paper{resultsSummary.totalTestsConducted === 1 ? '' : 's'} · {resultsSummary.closedTestsCount} Closed
                 </p>
               </div>
+
               <div className="bg-white border border-emerald-200 rounded-xl p-4 shadow-xs">
-                <p className="text-xs font-medium text-emerald-700">Present / Submitted</p>
+                <p className="text-xs font-medium text-emerald-700">Present (Test Given)</p>
                 <p className="font-display text-2xl font-bold text-emerald-700 tabular-nums mt-1">
                   {resultsSummary.presentCount}
                   {resultsSummary.cancelledCount > 0 && (
@@ -2125,45 +2511,131 @@ export function AdminDashboard() {
                     </span>
                   )}
                 </p>
+                <p className="text-[11px] text-emerald-700/80 mt-0.5 tabular-nums">
+                  Attendance: {resultsSummary.attendanceRatePercentage}%
+                </p>
               </div>
+
               <div className="bg-white border border-red-200 rounded-xl p-4 shadow-xs">
-                <p className="text-xs font-medium text-red-700">Absent (Missed Exam)</p>
+                <p className="text-xs font-medium text-red-700">
+                  {resultsSummary.notAppearedLiveCount > 0 && resultsSummary.absentClosedCount === 0
+                    ? 'Not Appeared Yet'
+                    : 'Absent (Missed Exam)'}
+                </p>
                 <p className="font-display text-2xl font-bold text-red-700 tabular-nums mt-1">
                   {resultsSummary.absentCount}
+                </p>
+                <p className="text-[11px] text-red-700/80 mt-0.5 tabular-nums">
+                  {resultsSummary.notAppearedLiveCount > 0
+                    ? `${resultsSummary.absentClosedCount} Closed · ${resultsSummary.notAppearedLiveCount} Live Open`
+                    : 'Marked 0% Absent'}
+                </p>
+              </div>
+
+              <div className="bg-white border border-teal-200 rounded-xl p-4 shadow-xs">
+                <p className="text-xs font-medium text-teal-800">
+                  Pass / Fail (&ge;{systemSettings.passingPercentage}%)
+                </p>
+                <p className="font-display text-2xl font-bold text-teal-700 tabular-nums mt-1">
+                  {resultsSummary.passCount}{' '}
+                  <span className="text-sm font-semibold text-slate-500">Pass</span>
+                </p>
+                <p className="text-[11px] text-rose-700 font-semibold mt-0.5 tabular-nums">
+                  {resultsSummary.failAppearedCount} Failed (Appeared)
+                </p>
+              </div>
+
+              <div className="col-span-2 lg:col-span-1 bg-white border border-indigo-200 rounded-xl p-4 shadow-xs">
+                <p className="text-xs font-medium text-indigo-700">Class Average %</p>
+                <p className="font-display text-2xl font-bold text-indigo-800 tabular-nums mt-1">
+                  {resultsSummary.averagePercentage}%
+                </p>
+                <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                  Highest: {resultsSummary.highestPercentage}% · Lowest: {resultsSummary.lowestPercentage}%
                 </p>
               </div>
             </div>
 
+            {selectedTestObj && (
+              <div className="bg-blue-50/70 border border-blue-200 rounded-xl px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-bold text-blue-950">
+                    Selected Paper: {selectedTestObj.title} ({selectedTestObj.grade} · {selectedTestObj.subject})
+                  </div>
+                  <div className="text-[11px] text-blue-800 tabular-nums">
+                    Schedule / Time: <strong>{formatPaperTimeSlot(selectedTestObj)}</strong> · Total Marks:{' '}
+                    <strong>
+                      {Math.round(
+                        (selectedTestObj.questions?.length ?? selectedTestObj.questionCount ?? 0) *
+                          (selectedTestObj.marksPerQuestion ?? 1) *
+                          100,
+                      ) / 100}
+                    </strong>{' '}
+                    · Pass Threshold: <strong>{systemSettings.passingPercentage}%</strong>
+                  </div>
+                </div>
+                <span
+                  className={`self-start sm:self-center px-2.5 py-1 text-[11px] font-bold rounded-md border ${
+                    !selectedTestObj.isActive ||
+                    (getEffectiveTestEndMs(selectedTestObj) !== null &&
+                      nowMs > getEffectiveTestEndMs(selectedTestObj)!)
+                      ? 'bg-red-100 text-red-800 border-red-200'
+                      : 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                  }`}
+                >
+                  {!selectedTestObj.isActive
+                    ? 'Paused / Closed'
+                    : getEffectiveTestEndMs(selectedTestObj) !== null &&
+                        nowMs > getEffectiveTestEndMs(selectedTestObj)!
+                      ? 'Time Closed'
+                      : 'Currently Live Open'}
+                </span>
+              </div>
+            )}
+
             <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
               <div className="px-6 py-4 border-b border-slate-200 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h2 className="font-display text-lg font-semibold text-slate-900">
-                      Student Submissions, Class Attendance &amp; Absent Record
+                      Student Submissions, Class Attendance &amp; Excel Result Sheet
                     </h2>
                     <p className="text-xs text-slate-500">
-                      Select a class or test to inspect enrolled student count, conducted exams, submissions, and auto-marked Absents.
+                      Select a class, date, and exact paper time slot to inspect Present, Absent, Marks, Percentages, and download an Excel (.xlsx) sheet.
                     </p>
                   </div>
 
-                  {unreleasedAttemptsCount > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => void handleReleaseAllPending()}
-                      className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg cursor-pointer whitespace-nowrap"
+                      disabled={matchingScopedAttempts.length === 0 && matchingScopedAbsentRecords.length === 0}
+                      onClick={handleExportResultsExcel}
+                      className="px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap shadow-xs"
                     >
-                      Release All Held Results ({unreleasedAttemptsCount})
+                      <FileSpreadsheet className="w-4 h-4" />
+                      Download Excel (.xlsx)
                     </button>
-                  )}
+
+                    {unreleasedAttemptsCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void handleReleaseAllPending()}
+                        className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg cursor-pointer whitespace-nowrap"
+                      >
+                        Release All Held Results ({unreleasedAttemptsCount})
+                      </button>
+                    )}
+                  </div>
                 </div>
 
-                {/* Class, Test, Attendance Filters */}
+                {/* Class, Subject, Date, Time Slot, Paper/Time, Search & Attendance Filters */}
                 <div className="flex flex-wrap items-center gap-2.5 pt-1">
                   <select
                     value={resultsClassFilter}
                     onChange={(e) => {
                       const nextClass = e.target.value as GradeLevel | 'All';
                       setResultsClassFilter(nextClass);
+                      setResultsSubjectFilter('All');
                       setResultsTestFilter('all');
                     }}
                     aria-label="Filter results by class"
@@ -2185,20 +2657,110 @@ export function AdminDashboard() {
                   </select>
 
                   <select
-                    value={resultsTestFilter}
-                    onChange={(e) => setResultsTestFilter(e.target.value)}
-                    aria-label="Filter results by test"
-                    className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg max-w-xs"
+                    value={resultsSubjectFilter}
+                    onChange={(e) => {
+                      setResultsSubjectFilter(e.target.value);
+                      setResultsTestFilter('all');
+                    }}
+                    aria-label="Filter results by subject"
+                    className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg"
                   >
-                    <option value="all">
-                      All Conducted Tests ({resultsTestsDropdownOptions.length})
-                    </option>
-                    {resultsTestsDropdownOptions.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.title} ({t.grade} · {t.subject})
+                    <option value="All">All Subjects</option>
+                    {resultsSubjectOptions.map((subj) => (
+                      <option key={subj} value={subj}>
+                        {subj}
                       </option>
                     ))}
                   </select>
+
+                  <div className="inline-flex items-center gap-1">
+                    <input
+                      type="date"
+                      value={resultsDateFilter}
+                      onChange={(e) => {
+                        setResultsDateFilter(e.target.value);
+                        setResultsTestFilter('all');
+                      }}
+                      aria-label="Filter papers by date"
+                      title="Filter papers conducted on a specific date"
+                      className="px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg"
+                    />
+                    {resultsDateFilter && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setResultsDateFilter('');
+                          setResultsTestFilter('all');
+                        }}
+                        className="px-2 py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                        title="Show all dates"
+                      >
+                        All Dates
+                      </button>
+                    )}
+                  </div>
+
+                  <select
+                    value={resultsTimeSlotFilter}
+                    onChange={(e) => {
+                      setResultsTimeSlotFilter(e.target.value as TimeOfDaySlot);
+                      setResultsTestFilter('all');
+                    }}
+                    aria-label="Filter papers by time of day"
+                    className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg"
+                  >
+                    <option value="all">All Paper Times</option>
+                    <option value="morning">Morning (Before 12 PM)</option>
+                    <option value="afternoon">Afternoon (12 PM – 5 PM)</option>
+                    <option value="evening">Evening (After 5 PM)</option>
+                  </select>
+
+                  <select
+                    value={resultsTestFilter}
+                    onChange={(e) => setResultsTestFilter(e.target.value)}
+                    aria-label="Filter results by paper and time"
+                    className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg max-w-sm"
+                  >
+                    <option value="all">
+                      All Conducted Papers ({resultsTestsDropdownOptions.length})
+                    </option>
+                    {resultsTestsDropdownOptions.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.title} · {t.subject} ({t.grade}) — {formatPaperTimeSlot(t)}
+                      </option>
+                    ))}
+                  </select>
+
+                  {(resultsSubjectFilter !== 'All' ||
+                    resultsDateFilter !== '' ||
+                    resultsTimeSlotFilter !== 'all' ||
+                    resultsTestFilter !== 'all' ||
+                    resultsSearchQuery !== '' ||
+                    resultsAttendanceFilter !== 'all') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setResultsSubjectFilter('All');
+                        setResultsDateFilter('');
+                        setResultsTimeSlotFilter('all');
+                        setResultsTestFilter('all');
+                        setResultsSearchQuery('');
+                        setResultsAttendanceFilter('all');
+                      }}
+                      className="px-2.5 py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                    >
+                      Reset Filters
+                    </button>
+                  )}
+
+                  <input
+                    type="search"
+                    value={resultsSearchQuery}
+                    onChange={(e) => setResultsSearchQuery(e.target.value)}
+                    placeholder="Search student, roll no, paper..."
+                    aria-label="Search student results"
+                    className="px-3 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg w-48 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
 
                   <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
                     {(
@@ -2248,10 +2810,17 @@ export function AdminDashboard() {
                     <tbody className="divide-y divide-slate-200 text-sm">
                       {unifiedResultAttendanceRows.map((row) => {
                         if (row.kind === 'absent') {
-                          const { student, test, endMs, totalMarks, key } = row;
+                          const { student, test, endMs, totalMarks, key, isLivePending } = row;
                           const totalQs = test.questionCount || test.questions?.length || 0;
                           return (
-                            <tr key={key} className="bg-red-50/30 hover:bg-red-50/60">
+                            <tr
+                              key={key}
+                              className={
+                                isLivePending
+                                  ? 'bg-amber-50/30 hover:bg-amber-50/60'
+                                  : 'bg-red-50/30 hover:bg-red-50/60'
+                              }
+                            >
                               <td className="py-3 px-4">
                                 <button
                                   type="button"
@@ -2269,20 +2838,37 @@ export function AdminDashboard() {
                               </td>
                               <td className="py-3 px-4">
                                 <div className="text-slate-900 font-medium">{test.title}</div>
-                                <div className="text-[11px] text-red-700 tabular-nums mt-0.5">
-                                  Closed: {new Date(endMs).toLocaleString()}
+                                <div
+                                  className={`text-[11px] tabular-nums mt-0.5 ${
+                                    isLivePending ? 'text-amber-700' : 'text-red-700'
+                                  }`}
+                                >
+                                  {isLivePending
+                                    ? `Schedule: ${formatPaperTimeSlot(test)}`
+                                    : `Closed: ${new Date(endMs).toLocaleString()}`}
                                 </div>
                               </td>
                               <td className="py-3 px-4 text-slate-600">
                                 {test.grade} · {test.subject}
                               </td>
                               <td className="py-3 px-4">
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-bold bg-red-100 text-red-800 border border-red-200 rounded">
-                                  <ShieldAlert className="w-3.5 h-3.5" />
-                                  Absent (Missed)
-                                </span>
+                                {isLivePending ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200 rounded">
+                                    <Clock className="w-3.5 h-3.5" />
+                                    Not Appeared Yet
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-bold bg-red-100 text-red-800 border border-red-200 rounded">
+                                    <ShieldAlert className="w-3.5 h-3.5" />
+                                    Absent (Missed)
+                                  </span>
+                                )}
                               </td>
-                              <td className="py-3 px-4 tabular-nums font-semibold text-red-700">
+                              <td
+                                className={`py-3 px-4 tabular-nums font-semibold ${
+                                  isLivePending ? 'text-amber-800' : 'text-red-700'
+                                }`}
+                              >
                                 0 / {totalMarks} (0%)
                               </td>
                               <td className="py-3 px-4 text-xs tabular-nums text-slate-600 whitespace-nowrap">
@@ -2293,11 +2879,17 @@ export function AdminDashboard() {
                                   <span className="text-amber-700 font-semibold">{totalQs} Left</span>
                                 </div>
                               </td>
-                              <td className="py-3 px-4 text-xs font-semibold text-red-700">
-                                Marked Absent
+                              <td
+                                className={`py-3 px-4 text-xs font-semibold ${
+                                  isLivePending ? 'text-amber-700' : 'text-red-700'
+                                }`}
+                              >
+                                {isLivePending ? 'Test Still Open' : 'Marked Absent'}
                               </td>
                               <td className="py-3 px-4 text-right text-xs text-slate-500">
-                                Time Expired · Not Attempted
+                                {isLivePending
+                                  ? 'Awaiting Submission'
+                                  : 'Time Expired · Not Attempted'}
                               </td>
                             </tr>
                           );
@@ -2458,12 +3050,12 @@ export function AdminDashboard() {
             {/* KPI Summary Strip */}
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3 sm:gap-4">
               <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
-                <p className="text-xs font-medium text-slate-500">Teachers Tracked</p>
+                <p className="text-xs font-medium text-slate-500">Admins &amp; Teachers</p>
                 <p className="font-display text-2xl font-bold text-slate-900 tabular-nums mt-1">
                   {teacherAnalytics.summaries.length}
                 </p>
                 <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                  {teacherAnalytics.totals.approvedTeachers} Approved Faculty
+                  {teacherAnalytics.totals.approvedTeachers} Teachers · {teacherAnalytics.totals.adminCount} Admin{teacherAnalytics.totals.adminCount === 1 ? '' : 's'}
                 </p>
               </div>
               <div className="bg-white border border-indigo-200 rounded-xl p-4 shadow-xs">
@@ -2498,24 +3090,24 @@ export function AdminDashboard() {
               </div>
             </div>
 
-            {/* Per-Teacher Summary Table */}
+            {/* Per-Admin & Per-Teacher Summary Table */}
             <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
               <div className="px-4 sm:px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h2 className="font-display text-lg font-semibold text-slate-900 inline-flex items-center gap-2">
                     <GraduationCap className="w-5 h-5 text-blue-700" />
-                    Individual Teacher Record (Kis Teacher Ne Kitne Banaye / PDF / Word / Publish)
+                    Admin &amp; Teacher Paper Record (Kis Ne Kitne Banaye / PDF / Word / Publish)
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Har teacher ka alag hisab: kitne papers banaye, kitne PDF downloads, kitne Word downloads, aur kitne publish kiye.
+                    Har Admin aur Teacher ka alag hisab: kitne papers banaye, kitne PDF downloads, kitne Word downloads, aur kitne publish kiye.
                   </p>
                 </div>
                 <input
                   type="search"
                   value={teacherSearchQuery}
                   onChange={(e) => setTeacherSearchQuery(e.target.value)}
-                  placeholder="Search teacher name or email..."
-                  aria-label="Search teacher records"
+                  placeholder="Search admin or teacher name, email..."
+                  aria-label="Search admin and teacher records"
                   className="px-3 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg w-full sm:w-64 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
@@ -2524,11 +3116,11 @@ export function AdminDashboard() {
                 <div className="p-8 text-center text-sm text-slate-500 space-y-1">
                   <div>
                     {teacherAnalytics.summaries.length === 0
-                      ? 'Abhi tak is portal mein koi Teacher account registered ya active nahi hai.'
-                      : 'Search filter se koi teacher match nahi hua.'}
+                      ? 'Abhi tak is portal mein koi Admin ya Teacher record active nahi hai.'
+                      : 'Search filter se koi Admin ya Teacher match nahi hua.'}
                   </div>
                   <p className="text-xs text-slate-400">
-                    Jaise hi koi teacher paper generate, PDF download, Word download ya publish karega, us ka naam aur ginti yahan show hogi.
+                    Jaise hi koi Admin ya Teacher paper generate, PDF download, Word download ya publish karega, us ka naam aur ginti yahan show hogi.
                   </p>
                 </div>
               ) : (
@@ -2544,7 +3136,18 @@ export function AdminDashboard() {
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div>
-                              <div className="font-semibold text-slate-900 text-sm">{t.name}</div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-semibold text-slate-900 text-sm">{t.name}</span>
+                                <span
+                                  className={`px-1.5 py-0.5 text-[10px] font-bold uppercase rounded border ${
+                                    t.role === 'admin'
+                                      ? 'bg-purple-100 text-purple-800 border-purple-200'
+                                      : 'bg-slate-100 text-slate-700 border-slate-200'
+                                  }`}
+                                >
+                                  {t.role === 'admin' ? (isMainAdminEmail(t.email) ? 'Main Admin' : 'Admin') : 'Teacher'}
+                                </span>
+                              </div>
                               <div className="text-xs text-slate-500">
                                 {t.email || t.uid.slice(0, 10)} · {t.grade === 'All' ? 'All Classes' : t.grade} · {t.subject}
                               </div>
@@ -2597,7 +3200,7 @@ export function AdminDashboard() {
                     <table className="w-full text-left border-collapse">
                       <thead>
                         <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                          <th className="py-3 px-4">Teacher</th>
+                          <th className="py-3 px-4">Admin / Teacher</th>
                           <th className="py-3 px-4">Class · Subject</th>
                           <th className="py-3 px-4 text-center">Generated</th>
                           <th className="py-3 px-4 text-center">PDF Downloads</th>
@@ -2616,7 +3219,18 @@ export function AdminDashboard() {
                               className={isSelected ? 'bg-blue-50/60' : 'hover:bg-slate-50'}
                             >
                               <td className="py-3 px-4">
-                                <div className="font-semibold text-slate-900">{t.name}</div>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-semibold text-slate-900">{t.name}</span>
+                                  <span
+                                    className={`px-1.5 py-0.5 text-[10px] font-bold uppercase rounded border ${
+                                      t.role === 'admin'
+                                        ? 'bg-purple-100 text-purple-800 border-purple-200'
+                                        : 'bg-slate-100 text-slate-700 border-slate-200'
+                                    }`}
+                                  >
+                                    {t.role === 'admin' ? (isMainAdminEmail(t.email) ? 'Main Admin' : 'Admin') : 'Teacher'}
+                                  </span>
+                                </div>
                                 <div className="text-xs text-slate-500">
                                   {t.email || t.uid.slice(0, 10)}
                                   {t.identifier ? ` · ${t.identifier}` : ''}
@@ -2696,7 +3310,7 @@ export function AdminDashboard() {
                       Detailed Paper &amp; Download Activity Log ({teacherAnalytics.filteredLogs.length})
                     </h3>
                     <p className="text-xs text-slate-500">
-                      Chronological record of every paper generated, PDF exported, Word document downloaded, or test published by teachers.
+                      Chronological record of every paper generated, PDF exported, Word document downloaded, or test published by Admins and Teachers.
                     </p>
                   </div>
                 </div>
@@ -2705,15 +3319,15 @@ export function AdminDashboard() {
                   <select
                     value={teacherFilterId}
                     onChange={(e) => setTeacherFilterId(e.target.value)}
-                    aria-label="Filter logs by teacher"
+                    aria-label="Filter logs by admin or teacher"
                     className="px-3 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-300 rounded-lg"
                   >
                     <option value="all">
-                      All Teachers ({teacherAnalytics.summaries.length})
+                      All Admins &amp; Teachers ({teacherAnalytics.summaries.length})
                     </option>
                     {teacherAnalytics.summaries.map((t) => (
                       <option key={t.uid} value={t.uid}>
-                        {t.name} ({t.totalActions} events)
+                        {t.name} ({t.role === 'admin' ? 'Admin' : 'Teacher'} · {t.totalActions} events)
                       </option>
                     ))}
                   </select>
@@ -2748,7 +3362,7 @@ export function AdminDashboard() {
 
               {teacherAnalytics.filteredLogs.length === 0 ? (
                 <div className="p-10 text-center text-sm text-slate-500">
-                  No teacher paper activity logs match the selected filters yet.
+                  No paper activity logs match the selected filters yet.
                 </div>
               ) : (
                 <div className="overflow-x-auto">
@@ -2756,7 +3370,7 @@ export function AdminDashboard() {
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                         <th className="py-3 px-4">Date &amp; Time</th>
-                        <th className="py-3 px-4">Teacher</th>
+                        <th className="py-3 px-4">Admin / Teacher</th>
                         <th className="py-3 px-4">Action</th>
                         <th className="py-3 px-4">Paper Title</th>
                         <th className="py-3 px-4">Class · Subject</th>
@@ -2798,7 +3412,24 @@ export function AdminDashboard() {
                               {timeMs ? new Date(timeMs).toLocaleString() : 'Just now'}
                             </td>
                             <td className="py-3 px-4">
-                              <div className="font-medium text-slate-900">{log.teacherName}</div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-medium text-slate-900">{log.teacherName}</span>
+                                <span
+                                  className={`px-1.5 py-0.5 text-[10px] font-bold uppercase rounded border ${
+                                    teacherAnalytics.summaryByUid.get(log.teacherId)?.role === 'admin' ||
+                                    log.teacherId === firebaseUser.uid ||
+                                    isMainAdminEmail(log.teacherEmail)
+                                      ? 'bg-purple-100 text-purple-800 border-purple-200'
+                                      : 'bg-slate-100 text-slate-700 border-slate-200'
+                                  }`}
+                                >
+                                  {teacherAnalytics.summaryByUid.get(log.teacherId)?.role === 'admin' ||
+                                  log.teacherId === firebaseUser.uid ||
+                                  isMainAdminEmail(log.teacherEmail)
+                                    ? 'Admin'
+                                    : 'Teacher'}
+                                </span>
+                              </div>
                               <div className="text-xs text-slate-500">{log.teacherEmail}</div>
                             </td>
                             <td className="py-3 px-4 whitespace-nowrap">
@@ -2857,6 +3488,24 @@ export function AdminDashboard() {
           longQuestions={printingTest.longQuestions}
           shortChoiceNote={printingTest.shortChoiceNote}
           longChoiceNote={printingTest.longChoiceNote}
+          onExportAction={(format, exportedTitle) => {
+            const adminEmail = firebaseUser.email || userProfile?.email || '';
+            if (!adminEmail) return;
+            void recordTeacherActivity({
+              teacherId: firebaseUser.uid,
+              teacherName: userProfile?.fullName?.trim() || 'Administrator',
+              teacherEmail: adminEmail,
+              action: format === 'pdf' ? 'pdf_downloaded' : 'word_downloaded',
+              paperTitle: exportedTitle || printingTest.title,
+              grade: printingTest.grade,
+              subject: printingTest.subject,
+              board: printingTest.board,
+              mcqCount: printingTest.questions?.length ?? printingTest.questionCount ?? 0,
+              shortCount: printingTest.shortQuestions?.length ?? printingTest.shortQuestionCount ?? 0,
+              longCount: printingTest.longQuestions?.length ?? printingTest.longQuestionCount ?? 0,
+              testId: printingTest.id,
+            }).catch(() => {});
+          }}
           onClose={() => setPrintingTest(null)}
         />
       )}

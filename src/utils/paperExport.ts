@@ -23,6 +23,8 @@ import html2canvas from 'html2canvas-pro';
 import { jsPDF } from 'jspdf';
 import { getMonogramForWordExport } from './apsacsMonogram';
 import { GeneratedMcqSet, groupMcqsForRender } from './mcqSets';
+import { tokenizeMathText } from '../components/MathText';
+import { WordParagraphRun, createWordMathOrTextRuns } from './wordMathOmml';
 import {
   BOARD_PRINT_LABELS,
   ExamBoard,
@@ -233,6 +235,15 @@ export async function exportPaperToPdf(
   document.body.appendChild(cloneHost);
 
   try {
+    const winWithMathJax = window as Window & {
+      MathJax?: { typesetPromise?: (elements?: HTMLElement[]) => Promise<void> };
+    };
+    if (winWithMathJax.MathJax?.typesetPromise) {
+      await winWithMathJax.MathJax.typesetPromise([clonedSheet]).catch(() => undefined);
+    }
+    if (document.fonts?.ready) {
+      await document.fonts.ready;
+    }
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
     const pageWidthMm = isLegal ? 215.9 : 210;
@@ -431,22 +442,251 @@ function createSectionBanner(leftTitle: string, rightMarks: string, isOfficial: 
   });
 }
 
-function createMultilineTextRuns(text: string, size = 20, color = '334155', bold = false): TextRun[] {
-  const lines = text.split('\n');
-  const runs: TextRun[] = [];
-  lines.forEach((line, idx) => {
-    runs.push(
-      new TextRun({
-        text: line,
-        size,
-        color,
-        bold,
-        font: 'Calibri',
-        break: idx > 0 ? 1 : undefined,
-      }),
+const WORD_SUPERSCRIPT_MAP: Record<string, string> = {
+  '0': '⁰',
+  '1': '¹',
+  '2': '²',
+  '3': '³',
+  '4': '⁴',
+  '5': '⁵',
+  '6': '⁶',
+  '7': '⁷',
+  '8': '⁸',
+  '9': '⁹',
+  '+': '⁺',
+  '-': '⁻',
+  '=': '⁼',
+  '(': '⁽',
+  ')': '⁾',
+  n: 'ⁿ',
+  i: 'ⁱ',
+};
+
+const WORD_SUBSCRIPT_MAP: Record<string, string> = {
+  '0': '₀',
+  '1': '₁',
+  '2': '₂',
+  '3': '₃',
+  '4': '₄',
+  '5': '₅',
+  '6': '₆',
+  '7': '₇',
+  '8': '₈',
+  '9': '₉',
+  '+': '₊',
+  '-': '₋',
+  '=': '₌',
+  '(': '₍',
+  ')': '₎',
+  a: 'ₐ',
+  e: 'ₑ',
+  o: 'ₒ',
+  x: 'ₓ',
+};
+
+function toUnicodeSuperOrSub(val: string, map: Record<string, string>): string | null {
+  let out = '';
+  for (const ch of val) {
+    if (ch === ' ') continue;
+    const mapped = map[ch];
+    if (!mapped) return null;
+    out += mapped;
+  }
+  return out || null;
+}
+
+function latexExprToWordText(rawExpr: string): string {
+  let s = rawExpr.trim();
+  if (!s) return '';
+
+  // Remove sizing/layout directives
+  s = s.replace(/\\(?:left|right|displaystyle|textstyle|scriptstyle|limits)\b/g, '');
+  s = s.replace(/\\[,;:!]\s*/g, ' ');
+  s = s.replace(/\\quad\b|\\qquad\b/g, '  ');
+
+  // Matrices -> readable bracketed notation
+  s = s.replace(
+    /\\begin\{[pbv]?matrix\}([\s\S]*?)\\end\{[pbv]?matrix\}/g,
+    (_, body: string) => {
+      const rows = body
+        .split('\\\\')
+        .map((r) => r.split('&').map((c) => c.trim()).join(', '))
+        .filter(Boolean);
+      return `[${rows.join('; ')}]`;
+    },
+  );
+
+  // Cambridge & standard macros
+  s = s.replace(/\\dd(?![a-zA-Z])/g, 'd');
+  s = s.replace(/\\ee(?![a-zA-Z])/g, 'e');
+  s = s.replace(/\\ii(?![a-zA-Z])/g, 'i');
+  s = s.replace(/\\RR(?![a-zA-Z])/g, 'ℝ');
+  s = s.replace(/\\NN(?![a-zA-Z])/g, 'ℕ');
+  s = s.replace(/\\ZZ(?![a-zA-Z])/g, 'ℤ');
+  s = s.replace(/\\QQ(?![a-zA-Z])/g, 'ℚ');
+  s = s.replace(/\\CC(?![a-zA-Z])/g, 'ℂ');
+
+  for (let pass = 0; pass < 3; pass++) {
+    s = s.replace(
+      /\\(?:vecb|mat|mathbf|mathrm|mathit|text|textbf|operatorname)\{([^{}]*)\}/g,
+      '$1',
     );
+  }
+
+  s = s.replace(
+    /\\(lg|ln|log|sin|cos|tan|cot|sec|csc|arcsin|arccos|arctan|sinh|cosh|tanh|lim|det|max|min)(?![a-zA-Z])/g,
+    '$1',
+  );
+
+  // Roots
+  s = s.replace(/\\sqrt\[([^\]]+)\]\{([^{}]+)\}/g, (_, n: string, inner: string) => {
+    const cleanN = n.trim();
+    if (cleanN === '3') return `∛(${inner})`;
+    if (cleanN === '4') return `∜(${inner})`;
+    return `${toUnicodeSuperOrSub(cleanN, WORD_SUPERSCRIPT_MAP) || cleanN}√(${inner})`;
   });
-  return runs;
+  for (let pass = 0; pass < 2; pass++) {
+    s = s.replace(/\\sqrt\{([^{}]+)\}/g, (_, inner: string) =>
+      /^[a-zA-Z0-9]$/.test(inner.trim()) ? `√${inner.trim()}` : `√(${inner})`,
+    );
+  }
+
+  // Fractions (inside-out)
+  for (let pass = 0; pass < 3; pass++) {
+    s = s.replace(/\\(?:d|t)?frac\{([^{}]+)\}\{([^{}]+)\}/g, (_, num: string, den: string) => {
+      const n = num.trim();
+      const d = den.trim();
+      const nStr = /^[a-zA-Z0-9]+$/.test(n) ? n : `(${n})`;
+      const dStr = /^[a-zA-Z0-9]+$/.test(d) ? d : `(${d})`;
+      return `${nStr}/${dStr}`;
+    });
+  }
+
+  // Symbols, relations, Greek letters
+  const symbolReplacements: Array<[RegExp, string]> = [
+    [/\\leqslant|\\le(?![a-zA-Z])/g, '≤'],
+    [/\\geqslant|\\ge(?![a-zA-Z])/g, '≥'],
+    [/\\neq|\\ne(?![a-zA-Z])/g, '≠'],
+    [/\\approx(?![a-zA-Z])/g, '≈'],
+    [/\\equiv(?![a-zA-Z])/g, '≡'],
+    [/\\propto(?![a-zA-Z])/g, '∝'],
+    [/\\pm(?![a-zA-Z])/g, '±'],
+    [/\\mp(?![a-zA-Z])/g, '∓'],
+    [/\\times(?![a-zA-Z])/g, '×'],
+    [/\\cdot(?![a-zA-Z])/g, '·'],
+    [/\\div(?![a-zA-Z])/g, '÷'],
+    [/\\infty(?![a-zA-Z])/g, '∞'],
+    [/\\partial(?![a-zA-Z])/g, '∂'],
+    [/\\nabla(?![a-zA-Z])/g, '∇'],
+    [/\\int(?![a-zA-Z])/g, '∫'],
+    [/\\sum(?![a-zA-Z])/g, '∑'],
+    [/\\prod(?![a-zA-Z])/g, '∏'],
+    [/\\in(?![a-zA-Z])/g, '∈'],
+    [/\\notin(?![a-zA-Z])/g, '∉'],
+    [/\\subseteq(?![a-zA-Z])/g, '⊆'],
+    [/\\subset(?![a-zA-Z])/g, '⊂'],
+    [/\\cup(?![a-zA-Z])/g, '∪'],
+    [/\\cap(?![a-zA-Z])/g, '∩'],
+    [/\\emptyset(?![a-zA-Z])/g, '∅'],
+    [/\\forall(?![a-zA-Z])/g, '∀'],
+    [/\\exists(?![a-zA-Z])/g, '∃'],
+    [/\\therefore(?![a-zA-Z])/g, '∴'],
+    [/\\because(?![a-zA-Z])/g, '∵'],
+    [/\\rightarrow|\\to(?![a-zA-Z])/g, '→'],
+    [/\\leftarrow(?![a-zA-Z])/g, '←'],
+    [/\\leftrightarrow(?![a-zA-Z])/g, '↔'],
+    [/\\Rightarrow(?![a-zA-Z])/g, '⇒'],
+    [/\\Leftrightarrow(?![a-zA-Z])/g, '⇔'],
+    [/\\angle(?![a-zA-Z])/g, '∠'],
+    [/\\triangle(?![a-zA-Z])/g, '△'],
+    [/\\perp(?![a-zA-Z])/g, '⊥'],
+    [/\\parallel(?![a-zA-Z])/g, '∥'],
+    [/\^\{\\circ\}|\\degree|\\circ(?![a-zA-Z])/g, '°'],
+    [/\\alpha(?![a-zA-Z])/g, 'α'],
+    [/\\beta(?![a-zA-Z])/g, 'β'],
+    [/\\gamma(?![a-zA-Z])/g, 'γ'],
+    [/\\delta(?![a-zA-Z])/g, 'δ'],
+    [/\\(?:var)?epsilon(?![a-zA-Z])/g, 'ε'],
+    [/\\theta(?![a-zA-Z])/g, 'θ'],
+    [/\\lambda(?![a-zA-Z])/g, 'λ'],
+    [/\\mu(?![a-zA-Z])/g, 'μ'],
+    [/\\nu(?![a-zA-Z])/g, 'ν'],
+    [/\\pi(?![a-zA-Z])/g, 'π'],
+    [/\\rho(?![a-zA-Z])/g, 'ρ'],
+    [/\\sigma(?![a-zA-Z])/g, 'σ'],
+    [/\\tau(?![a-zA-Z])/g, 'τ'],
+    [/\\(?:var)?phi(?![a-zA-Z])/g, 'φ'],
+    [/\\psi(?![a-zA-Z])/g, 'ψ'],
+    [/\\omega(?![a-zA-Z])/g, 'ω'],
+    [/\\Delta(?![a-zA-Z])/g, 'Δ'],
+    [/\\Theta(?![a-zA-Z])/g, 'Θ'],
+    [/\\Sigma(?![a-zA-Z])/g, 'Σ'],
+    [/\\Omega(?![a-zA-Z])/g, 'Ω'],
+  ];
+
+  for (const [pattern, replacement] of symbolReplacements) {
+    s = s.replace(pattern, replacement);
+  }
+
+  // Superscripts & subscripts
+  s = s.replace(/\^\{([^{}]+)\}/g, (_, exp: string) => {
+    const uni = toUnicodeSuperOrSub(exp, WORD_SUPERSCRIPT_MAP);
+    return uni ?? `^(${exp.trim()})`;
+  });
+  s = s.replace(/\^([0-9n])/g, (_, ch: string) => WORD_SUPERSCRIPT_MAP[ch] ?? `^${ch}`);
+
+  s = s.replace(/_\{([^{}]+)\}/g, (_, sub: string) => {
+    const uni = toUnicodeSuperOrSub(sub, WORD_SUBSCRIPT_MAP);
+    return uni ?? `_${sub.trim()}`;
+  });
+  s = s.replace(/_([0-9])/g, (_, ch: string) => WORD_SUBSCRIPT_MAP[ch] ?? `_${ch}`);
+
+  // Clean stray braces & escaped spaces/symbols
+  s = s.replace(/\\([%$&#_{}])/g, '$1');
+  s = s.replace(/[{}]/g, '');
+  s = s.replace(/\s{2,}/g, ' ').trim();
+  return s;
+}
+
+export function formatMathForWord(raw: string): string {
+  if (!raw) return '';
+  const segments = tokenizeMathText(raw);
+  if (segments.length === 0) return raw;
+  return segments
+    .map((seg) => (seg.type === 'text' ? seg.content : latexExprToWordText(seg.content)))
+    .join('');
+}
+
+function wordRuns(
+  rawText: string,
+  opts: {
+    size?: number;
+    color?: string;
+    bold?: boolean;
+    font?: string;
+    rightToLeft?: boolean;
+    preserveLineBreaks?: boolean;
+  } = {},
+): WordParagraphRun[] {
+  return createWordMathOrTextRuns(rawText, {
+    ...opts,
+    fallbackFormatter: formatMathForWord,
+  });
+}
+
+function createMultilineTextRuns(
+  text: string,
+  size = 20,
+  color = '334155',
+  bold = false,
+): WordParagraphRun[] {
+  return wordRuns(text, {
+    size,
+    color,
+    bold,
+    font: 'Calibri',
+    preserveLineBreaks: true,
+  });
 }
 
 interface HeaderAndMcqsWordContext {
@@ -1709,25 +1949,25 @@ function appendHeaderAndMcqsToWord(ctx: HeaderAndMcqsWordContext): void {
             right: { style: BorderStyle.SINGLE, size: 6, color: '64748B' },
           },
           spacing: { before: compactLayout ? 60 : 100, after: compactLayout ? 40 : 60 },
-          children: [
-            new TextRun({
-              text: `${titleLabel}\n`,
-              bold: true,
-              size: qFontSize,
-              color: '0F172A',
-              font: 'Calibri',
-            }),
-            new TextRun({
-              text: seg.scenarioText,
-              size: qFontSize - 1,
-              color: '1E293B',
-              font: scenFont,
-              rightToLeft: scenIsRtl,
-            }),
-          ],
-        }),
-      ];
-    };
+            children: [
+              new TextRun({
+                text: `${titleLabel}\n`,
+                bold: true,
+                size: qFontSize,
+                color: '0F172A',
+                font: 'Calibri',
+              }),
+              ...wordRuns(seg.scenarioText, {
+                size: qFontSize - 1,
+                color: '1E293B',
+                font: scenFont,
+                rightToLeft: scenIsRtl,
+                preserveLineBreaks: true,
+              }),
+            ],
+          }),
+        ];
+      };
 
     if (twoColumnMcqs) {
       segments.forEach((seg) => {
@@ -1744,34 +1984,62 @@ function appendHeaderAndMcqsToWord(ctx: HeaderAndMcqsWordContext): void {
             if (!entry) return [new Paragraph({ children: [] })];
             const qItem = entry.q;
             const num = entry.index + 1;
-            const optLine1 = [0, 1]
-              .filter((idx) => qItem.options[idx] !== undefined)
-              .map((idx) => `${optionTag(idx)}${qItem.options[idx]}`)
-              .join('    ');
-            const optLine2 = [2, 3]
-              .filter((idx) => qItem.options[idx] !== undefined)
-              .map((idx) => `${optionTag(idx)}${qItem.options[idx]}`)
-              .join('    ');
+
+            const buildOptionPairRuns = (indices: number[]): WordParagraphRun[] => {
+              const out: WordParagraphRun[] = [];
+              const available = indices.filter((idx) => qItem.options[idx] !== undefined);
+              available.forEach((idx, pos) => {
+                if (pos > 0) {
+                  out.push(new TextRun({ text: '    ', size: optFontSize, color: '1E293B', font: 'Calibri' }));
+                }
+                out.push(
+                  new TextRun({
+                    text: optionTag(idx),
+                    bold: true,
+                    size: optFontSize,
+                    color: '0F172A',
+                    font: 'Calibri',
+                  }),
+                );
+                out.push(
+                  ...wordRuns(qItem.options[idx] ?? '', {
+                    size: optFontSize,
+                    color: '1E293B',
+                    font: 'Calibri',
+                  }),
+                );
+              });
+              return out;
+            };
+
+            const optRuns1 = buildOptionPairRuns([0, 1]);
+            const optRuns2 = buildOptionPairRuns([2, 3]);
 
             return [
               new Paragraph({
                 spacing: { before: 30, after: 15 },
                 children: [
                   new TextRun({ text: `${num}. `, bold: true, size: qFontSize, color: '0F172A', font: 'Calibri' }),
-                  new TextRun({ text: qItem.prompt, bold: true, size: qFontSize, color: '0F172A', font: 'Calibri' }),
+                  ...wordRuns(qItem.prompt, {
+                    bold: true,
+                    size: qFontSize,
+                    color: '0F172A',
+                    font: 'Calibri',
+                    preserveLineBreaks: true,
+                  }),
                 ],
               }),
               new Paragraph({
                 indent: { left: convertInchesToTwip(0.16) },
                 spacing: { before: 0, after: 10 },
-                children: [new TextRun({ text: optLine1, size: optFontSize, color: '1E293B', font: 'Calibri' })],
+                children: optRuns1,
               }),
-              ...(optLine2
+              ...(optRuns2.length > 0
                 ? [
                     new Paragraph({
                       indent: { left: convertInchesToTwip(0.16) },
                       spacing: { before: 0, after: 30 },
-                      children: [new TextRun({ text: optLine2, size: optFontSize, color: '1E293B', font: 'Calibri' })],
+                      children: optRuns2,
                     }),
                   ]
                 : []),
@@ -1920,15 +2188,13 @@ function appendHeaderAndMcqsToWord(ctx: HeaderAndMcqsWordContext): void {
                       bidirectional: scenIsRtl,
                       alignment: scenIsRtl ? AlignmentType.RIGHT : AlignmentType.LEFT,
                       spacing: { before: 0, after: 0 },
-                      children: [
-                        new TextRun({
-                          text: seg.scenarioText,
-                          size: qFontSize - 1,
-                          color: '1E293B',
-                          font: scenFont,
-                          rightToLeft: scenIsRtl,
-                        }),
-                      ],
+                      children: wordRuns(seg.scenarioText, {
+                        size: qFontSize - 1,
+                        color: '1E293B',
+                        font: scenFont,
+                        rightToLeft: scenIsRtl,
+                        preserveLineBreaks: true,
+                      }),
                     }),
                   ],
                 }),
@@ -2019,16 +2285,14 @@ function appendHeaderAndMcqsToWord(ctx: HeaderAndMcqsWordContext): void {
                     bidirectional: rowIsRtl,
                     alignment: rowIsRtl ? AlignmentType.RIGHT : AlignmentType.LEFT,
                     spacing: { before: 0, after: 15 },
-                    children: [
-                      new TextRun({
-                        text: q.prompt,
-                        bold: true,
-                        size: qFontSize,
-                        color: '0F172A',
-                        font: textFont,
-                        rightToLeft: rowIsRtl,
-                      }),
-                    ],
+                    children: wordRuns(q.prompt, {
+                      bold: true,
+                      size: qFontSize,
+                      color: '0F172A',
+                      font: textFont,
+                      rightToLeft: rowIsRtl,
+                      preserveLineBreaks: true,
+                    }),
                   }),
                   ...[0, 2].map(
                     (startIdx) =>
@@ -2045,8 +2309,7 @@ function appendHeaderAndMcqsToWord(ctx: HeaderAndMcqsWordContext): void {
                             color: '0F172A',
                             font: 'Calibri',
                           }),
-                          new TextRun({
-                            text: q.options[startIdx] ?? '',
+                          ...wordRuns(q.options[startIdx] ?? '', {
                             size: optFontSize,
                             color: '1E293B',
                             font: textFont,
@@ -2061,8 +2324,7 @@ function appendHeaderAndMcqsToWord(ctx: HeaderAndMcqsWordContext): void {
                                   color: '0F172A',
                                   font: 'Calibri',
                                 }),
-                                new TextRun({
-                                  text: q.options[startIdx + 1] ?? '',
+                                ...wordRuns(q.options[startIdx + 1] ?? '', {
                                   size: optFontSize,
                                   color: '1E293B',
                                   font: textFont,
@@ -2092,16 +2354,14 @@ function appendHeaderAndMcqsToWord(ctx: HeaderAndMcqsWordContext): void {
                     bidirectional: rowIsRtl,
                     alignment: rowIsRtl ? AlignmentType.RIGHT : AlignmentType.LEFT,
                     spacing: { before: 0, after: 0 },
-                    children: [
-                      new TextRun({
-                        text: q.prompt,
-                        bold: true,
-                        size: qFontSize,
-                        color: '0F172A',
-                        font: textFont,
-                        rightToLeft: rowIsRtl,
-                      }),
-                    ],
+                    children: wordRuns(q.prompt, {
+                      bold: true,
+                      size: qFontSize,
+                      color: '0F172A',
+                      font: textFont,
+                      rightToLeft: rowIsRtl,
+                      preserveLineBreaks: true,
+                    }),
                   }),
                 ],
               }),
@@ -2122,15 +2382,12 @@ function appendHeaderAndMcqsToWord(ctx: HeaderAndMcqsWordContext): void {
                         bidirectional: rowIsRtl,
                         alignment: AlignmentType.CENTER,
                         spacing: { before: 0, after: 0 },
-                        children: [
-                          new TextRun({
-                            text: q.options[optIdx] ?? '',
-                            size: optFontSize,
-                            color: '1E293B',
-                            font: textFont,
-                            rightToLeft: rowIsRtl,
-                          }),
-                        ],
+                        children: wordRuns(q.options[optIdx] ?? '', {
+                          size: optFontSize,
+                          color: '1E293B',
+                          font: textFont,
+                          rightToLeft: rowIsRtl,
+                        }),
                       }),
                     ],
                   }),
@@ -2171,12 +2428,12 @@ function appendHeaderAndMcqsToWord(ctx: HeaderAndMcqsWordContext): void {
                 color: '0F172A',
                 font: 'Calibri',
               }),
-              new TextRun({
-                text: q.prompt,
+              ...wordRuns(q.prompt, {
                 bold: true,
                 size: qFontSize,
                 color: '0F172A',
                 font: 'Calibri',
+                preserveLineBreaks: true,
               }),
             ],
           }),
@@ -2185,9 +2442,9 @@ function appendHeaderAndMcqsToWord(ctx: HeaderAndMcqsWordContext): void {
         // 2-column options table for clean alignment
         const optionRows: TableRow[] = [];
         for (let r = 0; r < q.options.length; r += 2) {
-          const leftText = q.options[r] ?? '';
+          const leftRaw = q.options[r] ?? '';
           const rightLetter = q.options[r + 1] !== undefined ? String.fromCharCode(65 + r + 1) : '';
-          const rightText = q.options[r + 1] ?? '';
+          const rightRaw = q.options[r + 1] ?? '';
 
           optionRows.push(
             new TableRow({
@@ -2208,8 +2465,7 @@ function appendHeaderAndMcqsToWord(ctx: HeaderAndMcqsWordContext): void {
                           color: '1E293B',
                           font: 'Calibri',
                         }),
-                        new TextRun({
-                          text: leftText,
+                        ...wordRuns(leftRaw, {
                           size: optFontSize,
                           color: '1E293B',
                           font: 'Calibri',
@@ -2234,8 +2490,7 @@ function appendHeaderAndMcqsToWord(ctx: HeaderAndMcqsWordContext): void {
                               color: '1E293B',
                               font: 'Calibri',
                             }),
-                            new TextRun({
-                              text: rightText,
+                            ...wordRuns(rightRaw, {
                               size: optFontSize,
                               color: '1E293B',
                               font: 'Calibri',
@@ -2660,15 +2915,13 @@ export async function exportPaperToWord(input: WordPaperExportInput): Promise<vo
                   bidirectional: leftRtl,
                   alignment: leftRtl ? AlignmentType.RIGHT : AlignmentType.LEFT,
                   spacing: { before: 0, after: 0 },
-                  children: [
-                    new TextRun({
-                      text: item.prompt,
-                      size: qFontSize,
-                      color: '0F172A',
-                      font: leftRtl ? 'Tahoma' : 'Calibri',
-                      rightToLeft: leftRtl,
-                    }),
-                  ],
+                  children: wordRuns(item.prompt, {
+                    size: qFontSize,
+                    color: '0F172A',
+                    font: leftRtl ? 'Tahoma' : 'Calibri',
+                    rightToLeft: leftRtl,
+                    preserveLineBreaks: true,
+                  }),
                 }),
               ],
             }),
@@ -2703,15 +2956,13 @@ export async function exportPaperToWord(input: WordPaperExportInput): Promise<vo
                   bidirectional: rightRtl,
                   alignment: rightRtl ? AlignmentType.RIGHT : AlignmentType.LEFT,
                   spacing: { before: 0, after: 0 },
-                  children: [
-                    new TextRun({
-                      text: item.orPrompt?.trim() || '',
-                      size: qFontSize,
-                      color: '0F172A',
-                      font: rightRtl ? 'Tahoma' : 'Calibri',
-                      rightToLeft: rightRtl,
-                    }),
-                  ],
+                  children: wordRuns(item.orPrompt?.trim() || '', {
+                    size: qFontSize,
+                    color: '0F172A',
+                    font: rightRtl ? 'Tahoma' : 'Calibri',
+                    rightToLeft: rightRtl,
+                    preserveLineBreaks: true,
+                  }),
                 }),
               ],
             }),
@@ -2773,12 +3024,12 @@ export async function exportPaperToWord(input: WordPaperExportInput): Promise<vo
                 color: '0F172A',
                 font: 'Calibri',
               }),
-              new TextRun({
-                text: sq.prompt,
+              ...wordRuns(sq.prompt, {
                 size: qFontSize,
                 color: '0F172A',
                 font: rowRtl ? 'Tahoma' : 'Calibri',
                 rightToLeft: rowRtl,
+                preserveLineBreaks: true,
               }),
               new TextRun({
                 text: `\t[${formatMarksBadge(sq.marks)} Marks]`,
@@ -2814,15 +3065,13 @@ export async function exportPaperToWord(input: WordPaperExportInput): Promise<vo
               alignment: rowRtl ? AlignmentType.RIGHT : AlignmentType.LEFT,
               indent: { left: convertInchesToTwip(0.3) },
               spacing: { before: 0, after: 45 },
-              children: [
-                new TextRun({
-                  text: sq.orPrompt.trim(),
-                  size: qFontSize,
-                  color: '0F172A',
-                  font: rowRtl ? 'Tahoma' : 'Calibri',
-                  rightToLeft: rowRtl,
-                }),
-              ],
+              children: wordRuns(sq.orPrompt.trim(), {
+                size: qFontSize,
+                color: '0F172A',
+                font: rowRtl ? 'Tahoma' : 'Calibri',
+                rightToLeft: rowRtl,
+                preserveLineBreaks: true,
+              }),
             }),
           );
         }
@@ -2961,15 +3210,13 @@ export async function exportPaperToWord(input: WordPaperExportInput): Promise<vo
                   bidirectional: leftRtl,
                   alignment: leftRtl ? AlignmentType.RIGHT : AlignmentType.LEFT,
                   spacing: { before: 0, after: 0 },
-                  children: [
-                    new TextRun({
-                      text: lq.prompt,
-                      size: qFontSize,
-                      color: '0F172A',
-                      font: leftRtl ? 'Tahoma' : 'Calibri',
-                      rightToLeft: leftRtl,
-                    }),
-                  ],
+                  children: wordRuns(lq.prompt, {
+                    size: qFontSize,
+                    color: '0F172A',
+                    font: leftRtl ? 'Tahoma' : 'Calibri',
+                    rightToLeft: leftRtl,
+                    preserveLineBreaks: true,
+                  }),
                 }),
               ],
             }),
@@ -3004,15 +3251,13 @@ export async function exportPaperToWord(input: WordPaperExportInput): Promise<vo
                   bidirectional: rightRtl,
                   alignment: rightRtl ? AlignmentType.RIGHT : AlignmentType.LEFT,
                   spacing: { before: 0, after: 0 },
-                  children: [
-                    new TextRun({
-                      text: lq.orPrompt?.trim() || '',
-                      size: qFontSize,
-                      color: '0F172A',
-                      font: rightRtl ? 'Tahoma' : 'Calibri',
-                      rightToLeft: rightRtl,
-                    }),
-                  ],
+                  children: wordRuns(lq.orPrompt?.trim() || '', {
+                    size: qFontSize,
+                    color: '0F172A',
+                    font: rightRtl ? 'Tahoma' : 'Calibri',
+                    rightToLeft: rightRtl,
+                    preserveLineBreaks: true,
+                  }),
                 }),
               ],
             }),
@@ -3070,12 +3315,12 @@ export async function exportPaperToWord(input: WordPaperExportInput): Promise<vo
                 color: '0F172A',
                 font: 'Calibri',
               }),
-              new TextRun({
-                text: lq.prompt,
+              ...wordRuns(lq.prompt, {
                 size: qFontSize,
                 color: '0F172A',
                 font: rowRtl ? 'Tahoma' : 'Calibri',
                 rightToLeft: rowRtl,
+                preserveLineBreaks: true,
               }),
               new TextRun({
                 text: `\t[${formatMarksBadge(lq.marks)} Marks]`,
@@ -3111,15 +3356,13 @@ export async function exportPaperToWord(input: WordPaperExportInput): Promise<vo
               alignment: rowRtl ? AlignmentType.RIGHT : AlignmentType.LEFT,
               indent: { left: convertInchesToTwip(0.3) },
               spacing: { before: 0, after: 65 },
-              children: [
-                new TextRun({
-                  text: lq.orPrompt.trim(),
-                  size: qFontSize,
-                  color: '0F172A',
-                  font: rowRtl ? 'Tahoma' : 'Calibri',
-                  rightToLeft: rowRtl,
-                }),
-              ],
+              children: wordRuns(lq.orPrompt.trim(), {
+                size: qFontSize,
+                color: '0F172A',
+                font: rowRtl ? 'Tahoma' : 'Calibri',
+                rightToLeft: rowRtl,
+                preserveLineBreaks: true,
+              }),
             }),
           );
         }
@@ -3263,11 +3506,18 @@ export async function exportPaperToWord(input: WordPaperExportInput): Promise<vo
             spacing: { before: 60, after: 20 },
             children: [
               new TextRun({
-                text: `${formatRomanPart(idx)} (${sq.marks} Marks): ${sq.prompt}`,
+                text: `${formatRomanPart(idx)} (${sq.marks} Marks): `,
                 bold: true,
                 size: 19,
                 color: '0F172A',
                 font: 'Calibri',
+              }),
+              ...wordRuns(sq.prompt, {
+                bold: true,
+                size: 19,
+                color: '0F172A',
+                font: 'Calibri',
+                preserveLineBreaks: true,
               }),
             ],
           }),
@@ -3286,11 +3536,18 @@ export async function exportPaperToWord(input: WordPaperExportInput): Promise<vo
               spacing: { before: 20, after: 10 },
               children: [
                 new TextRun({
-                  text: `OR: ${sq.orPrompt.trim()}`,
+                  text: 'OR: ',
                   bold: true,
                   size: 18,
                   color: '0F172A',
                   font: 'Calibri',
+                }),
+                ...wordRuns(sq.orPrompt.trim(), {
+                  bold: true,
+                  size: 18,
+                  color: '0F172A',
+                  font: 'Calibri',
+                  preserveLineBreaks: true,
                 }),
               ],
             }),
@@ -3330,11 +3587,18 @@ export async function exportPaperToWord(input: WordPaperExportInput): Promise<vo
             spacing: { before: 60, after: 20 },
             children: [
               new TextRun({
-                text: `Q.${longStartNum + idx} (${lq.marks} Marks): ${lq.prompt}`,
+                text: `Q.${longStartNum + idx} (${lq.marks} Marks): `,
                 bold: true,
                 size: 19,
                 color: '0F172A',
                 font: 'Calibri',
+              }),
+              ...wordRuns(lq.prompt, {
+                bold: true,
+                size: 19,
+                color: '0F172A',
+                font: 'Calibri',
+                preserveLineBreaks: true,
               }),
             ],
           }),
@@ -3353,11 +3617,18 @@ export async function exportPaperToWord(input: WordPaperExportInput): Promise<vo
               spacing: { before: 20, after: 10 },
               children: [
                 new TextRun({
-                  text: `OR: ${lq.orPrompt.trim()}`,
+                  text: 'OR: ',
                   bold: true,
                   size: 18,
                   color: '0F172A',
                   font: 'Calibri',
+                }),
+                ...wordRuns(lq.orPrompt.trim(), {
+                  bold: true,
+                  size: 18,
+                  color: '0F172A',
+                  font: 'Calibri',
+                  preserveLineBreaks: true,
                 }),
               ],
             }),

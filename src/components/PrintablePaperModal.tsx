@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { FileDown, FileText, Layers, Loader2, Printer, RotateCcw, Upload, X } from 'lucide-react';
 import { exportPaperToPdf, exportPaperToWord } from '../utils/paperExport';
 import { McqFourSetsModal } from './McqFourSetsModal';
+import { MathText } from './MathText';
 import {
   APSACS_MONOGRAM_STORAGE_KEY,
   APSACS_MONOGRAM_SVG,
@@ -180,6 +181,7 @@ export function PrintablePaperModal({
   const longStartNum = (shortQuestionNum || mcqQuestionNum) + 1;
   const boardLevelCode = getBoardLevelCode(grade);
   const isRtlSubject = subject === 'Urdu' || subject === 'Islamiat';
+  const isMathProseSubject = subject === 'Math' || subject === 'General Math';
 
   const hasShortOr = shortQuestions.some((q) => Boolean(q.orPrompt?.trim()));
   const hasLongOr = longQuestions.some((q) => Boolean(q.orPrompt?.trim()));
@@ -721,6 +723,8 @@ export function PrintablePaperModal({
       <div
         ref={sheetRef}
         className={`${paperSize === 'legal' ? 'w-[816px] max-w-[816px]' : 'w-[794px] max-w-[794px]'} mx-auto bg-white border border-slate-200 print:w-full print:max-w-none print:border-none print:my-0 print:p-0 ${
+          isMathProseSubject ? 'math-paper-prose ' : ''
+        }${
           compactLayout
             ? 'p-3 space-y-1.5 print:space-y-1.5'
             : 'p-6 sm:p-9 space-y-5 print:space-y-4'
@@ -1275,7 +1279,7 @@ export function PrintablePaperModal({
                             {seg.scenarioTitle ? `: ${seg.scenarioTitle}` : ''}
                           </div>
                           <p className={`${compactLayout ? 'text-[10.5px] leading-[1.28]' : 'text-[12px] leading-snug'} font-medium text-slate-900 mt-0.5`}>
-                            {seg.scenarioText}
+                            <MathText text={seg.scenarioText} preserveLineBreaks />
                           </p>
                         </div>
                       )}
@@ -1301,7 +1305,7 @@ export function PrintablePaperModal({
                                 className={`col-span-5 ${compactLayout ? 'px-2 py-[3px]' : 'px-2.5 py-1.5'} border-r border-slate-300 ${rowIsRtl ? 'text-right' : ''}`}
                               >
                                 <p className={`${compactLayout ? 'text-[10.5px] leading-[1.24] mb-0.5' : 'text-[12.5px] leading-snug mb-1'} font-medium text-slate-950`}>
-                                  {q.prompt}
+                                  <MathText text={q.prompt} preserveLineBreaks />
                                 </p>
                                 <div
                                   className={`grid grid-cols-2 gap-x-2.5 ${
@@ -1315,7 +1319,7 @@ export function PrintablePaperModal({
                                         <span dir="ltr" className="font-mono font-semibold text-slate-900 shrink-0">
                                           ({letter})
                                         </span>
-                                        <span>{opt}</span>
+                                        <MathText text={opt} />
                                       </div>
                                     );
                                   })}
@@ -1327,7 +1331,7 @@ export function PrintablePaperModal({
                                   dir={rowIsRtl ? 'rtl' : undefined}
                                   className={`${compactLayout ? 'px-2 py-[3px] text-[10.5px] leading-[1.24]' : 'px-2.5 py-1.5 text-[12.5px] leading-snug'} border-r border-slate-300 font-medium text-slate-950 flex items-center ${rowIsRtl ? 'justify-end text-right' : ''}`}
                                 >
-                                  <span>{q.prompt}</span>
+                                  <MathText text={q.prompt} preserveLineBreaks />
                                 </div>
                                 {[0, 1, 2, 3].map((optIdx) => (
                                   <div
@@ -1335,7 +1339,7 @@ export function PrintablePaperModal({
                                     dir={rowIsRtl ? 'rtl' : undefined}
                                     className={`${compactLayout ? 'px-1 py-[3px] text-[10px] leading-tight' : 'px-1.5 py-1.5 text-[11.5px] leading-snug'} border-r border-slate-300 text-slate-800 flex items-center justify-center text-center break-words`}
                                   >
-                                    {q.options[optIdx] ?? ''}
+                                    <MathText text={q.options[optIdx] ?? ''} />
                                   </div>
                                 ))}
                               </>
@@ -1384,7 +1388,7 @@ export function PrintablePaperModal({
                             {seg.scenarioTitle ? `: ${seg.scenarioTitle}` : ''}
                           </div>
                           <p className={`${compactLayout ? 'text-[10.5px] leading-[1.28]' : 'text-xs leading-snug'} font-medium text-slate-800 mt-0.5`}>
-                            {seg.scenarioText}
+                            <MathText text={seg.scenarioText} preserveLineBreaks />
                           </p>
                         </div>
                       )}
@@ -1399,6 +1403,12 @@ export function PrintablePaperModal({
                       >
                         {seg.items.map(({ q, index: idx }) => {
                           const rowIsRtl = isRtlSubject || hasRtlScript(q.prompt) || q.options.some((o) => hasRtlScript(o));
+                          const useFourColCambridgeRow =
+                            !isOfficialStyle &&
+                            !twoColumnMcqs &&
+                            !rowIsRtl &&
+                            (subject === 'Math' || subject === 'General Math') &&
+                            q.options.every((opt) => opt.trim().length <= 26);
                           return (
                             <li
                               key={idx}
@@ -1410,9 +1420,15 @@ export function PrintablePaperModal({
                                 <span dir="ltr" className={`font-mono font-semibold ${rowIsRtl ? 'ml-1' : 'mr-1'} tabular-nums inline-block`}>
                                   {idx + 1}.
                                 </span>
-                                {q.prompt}
+                                <MathText text={q.prompt} preserveLineBreaks />
                               </p>
-                              <div className={`grid grid-cols-2 gap-x-3 ${compactLayout ? 'gap-y-0 px-3.5 text-[10.5px]' : 'gap-y-1 px-6 text-sm'} text-slate-800`}>
+                              <div
+                                className={`${
+                                  useFourColCambridgeRow
+                                    ? 'mcq-options-cambridge px-4 text-sm'
+                                    : `grid grid-cols-2 gap-x-3 ${compactLayout ? 'gap-y-0 px-3.5 text-[10.5px]' : 'gap-y-1 px-6 text-sm'}`
+                                } text-slate-800`}
+                              >
                                 {q.options.map((opt, optIdx) => {
                                   const letter = String.fromCharCode(65 + optIdx);
                                   return (
@@ -1424,7 +1440,7 @@ export function PrintablePaperModal({
                                       ) : (
                                         <span dir="ltr" className="font-mono font-semibold shrink-0">({letter})</span>
                                       )}
-                                      <span>{opt}</span>
+                                      <MathText text={opt} />
                                     </div>
                                   );
                                 })}
@@ -1565,7 +1581,7 @@ export function PrintablePaperModal({
                         dir={leftRtl ? 'rtl' : undefined}
                         className={`${compactLayout ? 'py-[3px] px-2' : 'py-2 px-2.5'} font-medium text-slate-900 border-r border-slate-300 ${leftRtl ? 'text-right' : ''}`}
                       >
-                        {sq.prompt}
+                        <MathText text={sq.prompt} preserveLineBreaks />
                       </div>
                       <div className="border-r border-slate-300 flex items-center justify-center bg-slate-50/70 text-[9px] font-bold uppercase tracking-wider text-slate-700 px-0.5">
                         {sq.orPrompt?.trim() ? 'OR' : '—'}
@@ -1574,7 +1590,7 @@ export function PrintablePaperModal({
                         dir={rightRtl ? 'rtl' : undefined}
                         className={`${compactLayout ? 'py-[3px] px-2' : 'py-2 px-2.5'} font-medium text-slate-900 border-r border-slate-300 ${rightRtl ? 'text-right' : ''}`}
                       >
-                        {sq.orPrompt?.trim() || ''}
+                        <MathText text={sq.orPrompt?.trim() || ''} preserveLineBreaks />
                       </div>
                       <div className={`${compactLayout ? 'py-[3px] px-1 text-[10px]' : 'py-2 px-1 text-xs'} font-mono font-bold text-slate-700 tabular-nums flex items-center justify-center bg-slate-50/40`}>
                         [{formatMarksBadge(sq.marks)}]
@@ -1598,7 +1614,7 @@ export function PrintablePaperModal({
                           <span dir="ltr" className={`font-mono font-semibold ${rowRtl ? 'ml-1.5' : 'mr-1.5'} tabular-nums inline-block`}>
                             {formatRomanPart(idx)}
                           </span>
-                          {sq.prompt}
+                          <MathText text={sq.prompt} preserveLineBreaks />
                         </p>
                         {sq.orPrompt?.trim() && (
                           <>
@@ -1606,7 +1622,7 @@ export function PrintablePaperModal({
                               — OR —
                             </div>
                             <p className={`${compactLayout ? 'text-[11px] leading-[1.28]' : 'text-sm leading-relaxed'} font-medium text-slate-900 px-5`}>
-                              {sq.orPrompt.trim()}
+                              <MathText text={sq.orPrompt.trim()} preserveLineBreaks />
                             </p>
                           </>
                         )}
@@ -1684,7 +1700,7 @@ export function PrintablePaperModal({
                         dir={leftRtl ? 'rtl' : undefined}
                         className={`${compactLayout ? 'py-1 px-2' : 'py-2.5 px-2.5'} font-medium text-slate-900 border-r border-slate-300 ${leftRtl ? 'text-right' : ''}`}
                       >
-                        {lq.prompt}
+                        <MathText text={lq.prompt} preserveLineBreaks />
                       </div>
                       <div className="border-r border-slate-300 flex items-center justify-center bg-slate-50/70 text-[9px] font-bold uppercase tracking-wider text-slate-700 px-0.5">
                         {lq.orPrompt?.trim() ? 'OR' : '—'}
@@ -1693,7 +1709,7 @@ export function PrintablePaperModal({
                         dir={rightRtl ? 'rtl' : undefined}
                         className={`${compactLayout ? 'py-1 px-2' : 'py-2.5 px-2.5'} font-medium text-slate-900 border-r border-slate-300 ${rightRtl ? 'text-right' : ''}`}
                       >
-                        {lq.orPrompt?.trim() || ''}
+                        <MathText text={lq.orPrompt?.trim() || ''} preserveLineBreaks />
                       </div>
                       <div className={`${compactLayout ? 'py-1 px-1 text-[10px]' : 'py-2.5 px-1 text-xs'} font-mono font-bold text-slate-700 tabular-nums flex items-center justify-center bg-slate-50/40`}>
                         [{formatMarksBadge(lq.marks)}]
@@ -1713,7 +1729,7 @@ export function PrintablePaperModal({
                           <span dir="ltr" className={`font-mono font-bold ${rowRtl ? 'ml-1.5' : 'mr-1.5'} tabular-nums inline-block`}>
                             Q.{longStartNum + idx}
                           </span>
-                          {lq.prompt}
+                          <MathText text={lq.prompt} preserveLineBreaks />
                         </p>
                         {lq.orPrompt?.trim() && (
                           <>
@@ -1721,7 +1737,7 @@ export function PrintablePaperModal({
                               — OR —
                             </div>
                             <p className={`${compactLayout ? 'text-[11px] leading-[1.28]' : 'text-sm leading-relaxed'} font-medium text-slate-900 px-5`}>
-                              {lq.orPrompt.trim()}
+                              <MathText text={lq.orPrompt.trim()} preserveLineBreaks />
                             </p>
                           </>
                         )}
@@ -1778,14 +1794,14 @@ export function PrintablePaperModal({
                 {shortQuestions.map((sq, idx) => (
                   <div key={idx} data-pdf-block="true" className="text-xs text-slate-800 border-l-2 border-slate-300 pl-3 py-0.5 break-inside-avoid space-y-1">
                     <p className="font-semibold text-slate-900">
-                      {formatRomanPart(idx)} ({sq.marks} Marks): {sq.prompt}
+                      {formatRomanPart(idx)} ({sq.marks} Marks): <MathText text={sq.prompt} preserveLineBreaks />
                     </p>
-                    <p className="text-slate-600">{sq.suggestedAnswer}</p>
+                    <p className="text-slate-600"><MathText text={sq.suggestedAnswer} preserveLineBreaks /></p>
                     {sq.orPrompt?.trim() && (
                       <div className="pt-1 border-t border-slate-200 mt-1">
-                        <p className="font-semibold text-slate-900">OR: {sq.orPrompt.trim()}</p>
+                        <p className="font-semibold text-slate-900">OR: <MathText text={sq.orPrompt.trim()} preserveLineBreaks /></p>
                         {sq.orSuggestedAnswer?.trim() && (
-                          <p className="text-slate-600">{sq.orSuggestedAnswer.trim()}</p>
+                          <p className="text-slate-600"><MathText text={sq.orSuggestedAnswer.trim()} preserveLineBreaks /></p>
                         )}
                       </div>
                     )}
@@ -1802,14 +1818,14 @@ export function PrintablePaperModal({
                 {longQuestions.map((lq, idx) => (
                   <div key={idx} data-pdf-block="true" className="text-xs text-slate-800 border-l-2 border-slate-300 pl-3 py-0.5 break-inside-avoid space-y-1">
                     <p className="font-semibold text-slate-900">
-                      Q.{longStartNum + idx} ({lq.marks} Marks): {lq.prompt}
+                      Q.{longStartNum + idx} ({lq.marks} Marks): <MathText text={lq.prompt} preserveLineBreaks />
                     </p>
-                    <p className="text-slate-600 whitespace-pre-line">{lq.suggestedAnswer}</p>
+                    <p className="text-slate-600 whitespace-pre-line"><MathText text={lq.suggestedAnswer} /></p>
                     {lq.orPrompt?.trim() && (
                       <div className="pt-1 border-t border-slate-200 mt-1">
-                        <p className="font-semibold text-slate-900">OR: {lq.orPrompt.trim()}</p>
+                        <p className="font-semibold text-slate-900">OR: <MathText text={lq.orPrompt.trim()} preserveLineBreaks /></p>
                         {lq.orSuggestedAnswer?.trim() && (
-                          <p className="text-slate-600 whitespace-pre-line">{lq.orSuggestedAnswer.trim()}</p>
+                          <p className="text-slate-600 whitespace-pre-line"><MathText text={lq.orSuggestedAnswer.trim()} /></p>
                         )}
                       </div>
                     )}

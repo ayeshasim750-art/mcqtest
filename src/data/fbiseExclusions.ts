@@ -9,8 +9,138 @@ export interface FbiseSubjectExclusionProfile {
   importantPaperRules: string[];
 }
 
+function buildArtsAndHumanitiesProfiles(
+  grade: GradeLevel,
+): Partial<Record<SubjectName, FbiseSubjectExclusionProfile>> {
+  const isHssc = grade === '1st A' || grade === '2nd Year';
+  const stageCode =
+    grade === '9th'
+      ? 'SSC-I'
+      : grade === '10th'
+        ? 'SSC-II'
+        : grade === '1st A'
+          ? 'HSSC-I'
+          : 'HSSC-II';
+
+  return {
+    'General Science': {
+      excludedWholeChapters: [],
+      excludedTopicsPrompt: [
+        'Classroom poster-making, oral group debates, field-visit logs, and hands-on lab apparatus demonstrations marked Formative are excluded from written board theory exams.',
+      ],
+      importantPaperRules: [
+        `FBISE ${stageCode} General Science assesses SLO-based scientific literacy, human health, energy resources, environmental balance, and everyday technology applications (Understanding & Application weighted).`,
+      ],
+    },
+    'General Math': {
+      excludedWholeChapters: [],
+      excludedTopicsPrompt: [
+        'Oral mental-math drills, rough estimation warmups, and hands-on physical geometry-box/compass construction exercises marked Formative are excluded.',
+      ],
+      importantPaperRules: [
+        `FBISE ${stageCode} General Math tests financial arithmetic (Zakat, Ushr, inheritance, banking, profit/loss, taxation), algebraic manipulation, matrices, linear graphs, and mensuration using proper LaTeX mathematical notation ($...$ and $$...$$).`,
+      ],
+    },
+    Civics: {
+      excludedWholeChapters: [],
+      excludedTopicsPrompt: [
+        'Classroom roleplay, mock-parliament rehearsals, community survey field tasks, and Affective value-discussion activities marked Formative are excluded.',
+      ],
+      importantPaperRules: [
+        `FBISE ${stageCode} Civics emphasizes conceptual understanding of state, sovereignty, constitution of Pakistan, fundamental rights, local government, and global citizenship — avoid rote word-for-word definitions.`,
+      ],
+    },
+    Economics: {
+      excludedWholeChapters: [],
+      excludedTopicsPrompt: [
+        'Field market-survey logs and classroom oral debates marked Formative are excluded; include written analytical graph/schedule interpretation where appropriate.',
+      ],
+      importantPaperRules: [
+        `FBISE ${stageCode} Economics tests micro/macro laws (demand, supply, elasticity, utility, national income, Islamic economic system, Pakistan fiscal/monetary policy) with analytical reasoning and numerical/schedule interpretation.`,
+      ],
+    },
+    Education: {
+      excludedWholeChapters: [],
+      excludedTopicsPrompt: [
+        'Practicum school-observation logs, lesson-plan teaching demonstrations, and peer micro-teaching tasks marked Formative are excluded from written theory.',
+      ],
+      importantPaperRules: [
+        `FBISE ${stageCode} Education tests philosophical, Islamic, psychological, and historical foundations of education plus Pakistan national education policies and administration through conceptual & analytical SLOs.`,
+      ],
+    },
+    'Islamic Studies': {
+      excludedWholeChapters: [],
+      excludedTopicsPrompt: [
+        'Affective character-observation diaries, oral recitation/hifz drills, and classroom seminar presentations marked Formative are excluded from written theory.',
+      ],
+      importantPaperRules: [
+        `FBISE ${stageCode} Islamic Studies (Elective) assesses Quranic sciences, Hadith methodology, Fiqh/Shariah principles, Islamic civilization, and contemporary social/economic applications analytically.`,
+      ],
+    },
+    History: {
+      excludedWholeChapters: [],
+      excludedTopicsPrompt: [
+        'Timeline poster projects, museum visit reports, and oral debate exercises marked Formative are excluded from written annual exams.',
+      ],
+      importantPaperRules: [
+        `FBISE ${stageCode} History emphasizes cause-and-effect historical analysis, constitutional milestones, and comparative evaluation of events/reforms rather than isolated date memorization.`,
+      ],
+    },
+    Geography: {
+      excludedWholeChapters: [],
+      excludedTopicsPrompt: [
+        'Practical fieldwork surveying, physical compass/plane-table surveying, and rock-specimen bench identification belong to practical assessment ONLY — exclude hands-on field/lab tasks from written theory.',
+      ],
+      importantPaperRules: [
+        `FBISE ${stageCode} Geography assesses physical processes, climate systems, map scale/projection interpretation, economic resources, and Pakistan regional geography conceptually.`,
+      ],
+    },
+    Sociology: {
+      excludedWholeChapters: [],
+      excludedTopicsPrompt: [
+        'Field ethnographic survey interviews and community service logs marked Formative are excluded from written theory papers.',
+      ],
+      importantPaperRules: [
+        `FBISE ${stageCode} Sociology emphasizes application of sociological concepts (culture, socialization, social institutions, stratification, social problems & change in Pakistan) to realistic social scenarios.`,
+      ],
+    },
+    Psychology: {
+      excludedWholeChapters: [],
+      excludedTopicsPrompt: [
+        'Practical laboratory administration of psychological tests, apparatus handling (chronoscope/memory drum), and clinical case practicums are Practical-Only — exclude hands-on lab procedures from written theory.',
+      ],
+      importantPaperRules: [
+        `FBISE ${stageCode} Psychology tests biological bases of behavior, sensation/perception, learning, memory, motivation, personality theories, and research methods with applied case scenarios.`,
+      ],
+    },
+    'Home Economics': {
+      excludedWholeChapters: [],
+      excludedTopicsPrompt: [
+        'Hands-on cooking, stitching/embroidery practicals, table-setting demonstrations, and physical interior-craft workshops belong to Practical assessment ONLY — exclude practical workshop steps from written theory.',
+      ],
+      importantPaperRules: [
+        `FBISE ${stageCode} Home Economics written theory tests nutrition science, family resource management, budgeting, child development, textile properties, and health/first-aid principles analytically.`,
+      ],
+    },
+    ...(isHssc
+      ? {}
+      : {
+          'Pakistan Studies': {
+            excludedWholeChapters: [],
+            excludedTopicsPrompt: [
+              'Affective/value-discussion classroom roleplays and field-trip reports marked Formative are excluded from written theory exams.',
+            ],
+            importantPaperRules: [
+              `FBISE ${stageCode} Pakistan Studies emphasizes analytical cause-and-effect SLOs across ideology, history, geography, constitution, rights, and foreign relations (50 Marks Model Paper).`,
+            ],
+          },
+        }),
+  };
+}
+
 const PROFILES: Partial<Record<GradeLevel, Partial<Record<SubjectName, FbiseSubjectExclusionProfile>>>> = {
   '9th': {
+    ...buildArtsAndHumanitiesProfiles('9th'),
     Physics: {
       excludedWholeChapters: [],
       excludedTopicsPrompt: [
@@ -73,19 +203,24 @@ const PROFILES: Partial<Record<GradeLevel, Partial<Record<SubjectName, FbiseSubj
       excludedWholeChapters: [],
       excludedTopicsPrompt: [
         'Speaking, listening comprehension audio, oral presentation, pronunciation drills, peer brainstorming, and book-review Formative SLOs are NOT part of the written annual exam.',
-        'Do NOT ask rote recall "textbook lesson summary" questions from prose chapters — FBISE tests UNSEEN comprehension and applied language skills.',
+        'STRICTLY PROHIBITED: Do NOT generate rote textbook story plot/character questions (e.g. "What happened in Unit X?") — FBISE English is 100% competency & SLO-based, NOT textbook lesson memorization.',
       ],
       importantPaperRules: [
-        'Section B starts with an UNSEEN prose comprehension passage followed by poetic stanza questions and applied grammar/punctuation; Section C tests essay/paragraph, formal letter/application, dialogue, and translation/correction.',
+        'Section A (MCQs): Test ONLY SLO-based Grammar & Literary Competence (parts of speech, noun/adjective/adverb/prepositional phrases & clauses, conditionals, active/passive, direct/indirect narration, transitional devices, figures of speech, contextual vocabulary).',
+        'Section B (Short Questions): Embed a cohesive UNSEEN PROSE COMPREHENSION PASSAGE with analytical/inference/vocabulary questions, followed by a POETRY STANZA comprehension (theme, paraphrase, poetic devices) and Applied Grammar / Correction / Punctuation.',
+        'Section C (Long Questions): Formal Letter / Application (with OR), Narrative/Expository Essay or Paragraph (with OR), and Dialogue / Translation / Paragraph Editing (SSC-I 75 Marks Model Paper).',
       ],
     },
     Urdu: {
       excludedWholeChapters: [],
       excludedTopicsPrompt: [
         'زبانی تقریر، سماعت، املا کی عملی مشق اور غیر امتحانی تشکیلی (Formative) سرگرمیاں سالانہ تحریری پرچے میں شامل نہیں۔',
+        'سخت ممانعت: درسی کتاب کے اسباق کی کہانی یا کرداروں پر مبنی رٹے والے سوالات ہرگز نہ بنائیں — فیڈرل بورڈ اردو پیپر مکمل طور پر تفہیمی اور قواعدی فریم ورک پر مبنی ہوتا ہے۔',
       ],
       importantPaperRules: [
-        'فیڈرل بورڈ امڈل پیپر کے مطابق حصہ معروضی (15 ایم سی کیوز)، حصہ دوم (نثر 7، نظم و غزل 5، قواعد 3 — کل 15 مختصر سوالات یا نثری/شعری تفہیم) اور حصہ سوم تفصیلی سوالات (سیاق و سباق، تشریح اشعار، درخواست/مضمون) شامل کریں۔',
+        'حصہ اول (معروضی): اردو قواعد، علمِ بیان (تشبیہ، استعارہ، کنایہ، تلمیح)، اصنافِ سخن، مطابقت، محاورات و ضرب الامثال اور تفہیمی نکات سے سوالات بنائیں۔',
+        'حصہ دوم (مختصر سوالات): ایک غیر درسی نثری پیراگراف (تفہیمِ عبارت مع 4–5 تفہیمی سوالات)، نظم/غزل کے اشعار کی تفہیم و سوالات اور عملی قواعد شامل کریں۔',
+        'حصہ سوم (تفصیلی سوالات): اقتباس کی تشریح مع سیاق و سباق، نظم و غزل کے اشعار کی تشریح، خط/درخواست/مکالمہ اور مضمون نویسی شامل کریں۔',
       ],
     },
     Islamiat: {
@@ -102,6 +237,7 @@ const PROFILES: Partial<Record<GradeLevel, Partial<Record<SubjectName, FbiseSubj
   },
 
   '10th': {
+    ...buildArtsAndHumanitiesProfiles('10th'),
     Physics: {
       excludedWholeChapters: [],
       excludedTopicsPrompt: [
@@ -164,19 +300,23 @@ const PROFILES: Partial<Record<GradeLevel, Partial<Record<SubjectName, FbiseSubj
     English: {
       excludedWholeChapters: [],
       excludedTopicsPrompt: [
-        'Oral speaking, listening activities, process-drafting brainstorming, and rote textbook Q&As are excluded — test unseen comprehension, grammar, translation/correction, letter/report/essay.',
+        'Oral speaking, listening activities, process-drafting brainstorming, and rote textbook story Q&As are STRICTLY EXCLUDED — FBISE SSC-II tests unseen comprehension and applied language skills.',
       ],
       importantPaperRules: [
-        'Active FBISE SSC-II English Model Paper is 75 Marks (Section A 15, Section B 39–40, Section C 20–21).',
+        'Section A: Grammar, clauses, conditionals, direct/indirect narration, active/passive, figures of speech, and contextual vocabulary MCQs (never rote textbook lesson trivia).',
+        'Section B: Unseen Prose Comprehension Passage + questions, Poetry Stanza paraphrase & poetic devices, and Applied Grammar/Punctuation.',
+        'Section C: Formal Letter/Application, Narrative/Expository Essay, and Translation/Dialogue/Correction (75 Marks Model Paper).',
       ],
     },
     Urdu: {
       excludedWholeChapters: [],
       excludedTopicsPrompt: [
         'زبانی سرگرمیاں، سماعت اور تشکیلی (Formative) مشقیں سالانہ تحریری امتحان میں شامل نہیں۔',
+        'درسی اسباق کی کہانی کے رٹے والے سوالات ہرگز نہ دیں؛ تفہیم، قواعد اور علمِ بیان کو ترجیح دیں۔',
       ],
       importantPaperRules: [
-        'نثری و شعری تفہیم، قواعد اور تحریری مہارتوں پر مبنی فیڈرل بورڈ ایس ایس سی دوم کا 75 نمبر کا ماڈل پیپر تیار کریں۔',
+        'حصہ اول (معروضی): قواعد، مرکبات، علمِ بیان (تشبیہ، استعارہ، کنایہ، تلمیح)، اصنافِ سخن و محاورات۔',
+        'حصہ دوم: غیر درسی نثری تفہیمِ عبارت مع سوالات، اشعار کی تفہیم اور عملی قواعد۔ حصہ سوم: سیاق و سباق کے ساتھ اقتباس کی تشریح، اشعار کی تشریح، خط/درخواست/مکالمہ اور مضمون (75 نمبر)۔',
       ],
     },
     Islamiat: {
@@ -191,6 +331,7 @@ const PROFILES: Partial<Record<GradeLevel, Partial<Record<SubjectName, FbiseSubj
   },
 
   '1st A': {
+    ...buildArtsAndHumanitiesProfiles('1st A'),
     Physics: {
       excludedWholeChapters: [],
       excludedTopicsPrompt: [
@@ -253,18 +394,22 @@ const PROFILES: Partial<Record<GradeLevel, Partial<Record<SubjectName, FbiseSubj
       excludedWholeChapters: [],
       excludedTopicsPrompt: [
         'Listening/speaking dialogues, oral group discussions, and process-brainstorming activities are Formative and NOT in the written board paper.',
+        'STRICTLY PROHIBITED: Do NOT generate rote textbook chapter/play summary recall questions — FBISE HSSC-I English tests unseen reading comprehension, poetic analysis, applied syntax/grammar, précis, and formal writing.',
       ],
       importantPaperRules: [
-        'Use ONLY NBF HSSC-I units & unseen comprehension passages, poetry stanzas, précis writing, essay, and formal report/letter writing (Total 100 Marks).',
+        'Section A (MCQs): Advanced SLO grammar (clauses, gerunds/participles/infinitives, conditionals, subjunctive, literary/poetic devices, idioms/phrasal verbs, vocabulary-in-context).',
+        'Section B (Short Questions): Unseen Prose Comprehension Passage with analytical & précis/summary parts + Poetry Stanza reference/paraphrase/poetic-devices + Applied Grammar/Narration/Correction.',
+        'Section C (Long Questions): Formal Letter/Job Application + CV, Survey Report, Narrative/Argumentative Essay, and Précis/Paragraph Editing (HSSC-I 100 Marks Model Paper).',
       ],
     },
     Urdu: {
       excludedWholeChapters: [],
       excludedTopicsPrompt: [
         'زبانی گفتار، سماعت اور تشکیلی (Formative) سرگرمیاں سالانہ تحریری پرچے میں شامل نہیں۔',
+        'درسی کتاب کے اسباق کے رٹے پر مبنی سوالات ہرگز نہ بنائیں؛ فریم ورک کے مطابق تفہیم، قواعد اور تحریری صلاحیتوں کا امتحان لیں۔',
       ],
       importantPaperRules: [
-        'ایچ ایس ایس سی اول ماڈل پیپر (100 نمبر): حصہ معروضی 20 نمبر، حصہ دوم (نثر 24، نظم 12، غزل 4/6، قواعد 8) اور حصہ سوم تفصیلی سوالات و تشریحات۔',
+        'ایچ ایس ایس سی اول ماڈل پیپر (100 نمبر): حصہ معروضی (قواعد، علمِ بیان، علمِ بدیع، مطابقت، اصنافِ سخن)، حصہ دوم (غیر درسی تفہیمِ عبارت مع سوالات، شعری تفہیم و سوالات، عملی قواعد)، اور حصہ سوم (اقتباس کی تشریح مع سیاق و سباق، اشعار کی تشریح، تلخیص نگاری، روداد/مکالمہ/درخواست و مضمون)۔',
       ],
     },
     Islamiat: {
@@ -279,6 +424,7 @@ const PROFILES: Partial<Record<GradeLevel, Partial<Record<SubjectName, FbiseSubj
   },
 
   '2nd Year': {
+    ...buildArtsAndHumanitiesProfiles('2nd Year'),
     Physics: {
       excludedWholeChapters: [],
       excludedTopicsPrompt: [
@@ -345,18 +491,31 @@ const PROFILES: Partial<Record<GradeLevel, Partial<Record<SubjectName, FbiseSubj
       excludedWholeChapters: [],
       excludedTopicsPrompt: [
         'Speaking/listening/peer-review activities are Formative and excluded from written board papers.',
+        'STRICTLY PROHIBITED: Do NOT ask rote novel/prose story trivia from NBF chapters — test unseen comprehension, stanza criticism, applied grammar/correction, idioms, report writing, and essays.',
       ],
       importantPaperRules: [
-        'Active FBISE HSSC-II English Model Paper is 100 Marks (20 MCQs + 40 Section B + 40 Section C with unseen comprehension & writing).',
+        'Section A (MCQs): Advanced SLO grammar, clauses, phrasal verbs, idioms, transitional devices, figures of speech, and vocabulary-in-context.',
+        'Section B (Short Questions): Unseen Prose Comprehension Passage + questions, Poetry Stanza paraphrase & poetic devices, and Sentence Correction / Punctuation.',
+        'Section C (Long Questions): Formal Report / Letter / Job Application, Academic/Argumentative Essay, and Précis Writing / Paragraph Editing (HSSC-II 100 Marks Model Paper).',
       ],
     },
     Urdu: {
       excludedWholeChapters: [],
       excludedTopicsPrompt: [
         'زبانی سرگرمیاں اور تشکیلی (Formative) مشقیں سالانہ پرچے میں شامل نہیں۔',
+        'درسی کتاب کے اسباق کی کہانی کے رٹے والے سوالات ہرگز نہ دیں؛ تفہیم، علمِ بیان، مطابقت اور تحریری مہارتوں کا جائزہ لیں۔',
       ],
       importantPaperRules: [
-        'ایچ ایس ایس سی دوم ماڈل پیپر (100 نمبر): حصہ معروضی 20، حصہ دوم (نثر 18، نظم 9، غزل 6، قواعد 6 = 39) اور حصہ سوم 41 نمبر۔',
+        'ایچ ایس ایس سی دوم ماڈل پیپر (100 نمبر): حصہ معروضی (مطابقت، حروفِ جار و عطف، علمِ بیان، علمِ بدیع، اصنافِ سخن)، حصہ دوم (غیر درسی تفہیمِ عبارت مع سوالات، اشعار کی تفہیم و سوالات، عملی قواعد) اور حصہ سوم (سیاق و سباق سے تشریح، اشعار کی تشریح، روداد/خط/تلخیص اور مضمون)۔',
+      ],
+    },
+    Islamiat: {
+      excludedWholeChapters: [],
+      excludedTopicsPrompt: [
+        'Tarjuma-tul-Quran is a separate paper — exclude it from Islamiat Compulsory. Exclude Psychomotor/Affective Formative SLOs.',
+      ],
+      importantPaperRules: [
+        'Official FBISE HSSC-II Islamiat Paper covers Quranic/Hadith-based conceptual MCQs, concise SRQs, and detailed Islamic thought & jurisprudence questions.',
       ],
     },
     'Pakistan Studies': {
@@ -409,12 +568,19 @@ export function buildFbiseExclusionPromptBlock(
 ): string {
   if (board !== 'fbise_nbf') return '';
 
+  const hasSelectedChapters = Array.isArray(selectedChapters) && selectedChapters.length > 0;
   const profile = getFbiseExclusionProfile(grade, subject);
   const lines: string[] = [
     `FBISE ASSESSMENT FRAMEWORK COMPLIANCE (${grade} ${subject}):`,
     '- Include ONLY "Summative for Theory" and "Summative for Theory and PBA" Student Learning Outcomes (SLOs).',
     '- STRICTLY EXCLUDE every topic marked "Formative" ("Question(s) will not be asked in final examination") or "Summative for PBA Only" (practical laboratory bench work, apparatus handling, practical titrations, or Domain N/G/X experimentation skills).',
   ];
+
+  if (hasSelectedChapters) {
+    lines.push(
+      `- SELECTED CHAPTERS STRICT LOCK: Ask questions ONLY from these ${selectedChapters.length} selected chapters: ${selectedChapters.join(', ')}. NEVER pull questions from any unselected chapter.`,
+    );
+  }
 
   if (profile) {
     if (profile.excludedWholeChapters.length > 0) {
@@ -432,6 +598,12 @@ export function buildFbiseExclusionPromptBlock(
       lines.push(`- EXCLUDE SLO: ${rule}`);
     });
     profile.importantPaperRules.forEach((rule) => {
+      if (
+        hasSelectedChapters &&
+        /covers ONLY Summative-for-Theory units/i.test(rule)
+      ) {
+        return;
+      }
       lines.push(`- PAPER RULE: ${rule}`);
     });
   }

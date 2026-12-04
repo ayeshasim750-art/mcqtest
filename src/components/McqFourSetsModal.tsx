@@ -43,6 +43,7 @@ import {
   exportFourMcqSetsToWord,
   exportPaperToPdf,
 } from '../utils/paperExport';
+import { MathText } from './MathText';
 
 interface McqFourSetsModalProps {
   title: string;
@@ -690,6 +691,8 @@ export function McqFourSetsModal({
           className={`${
             paperSize === 'legal' ? 'w-[816px] max-w-[816px]' : 'w-[794px] max-w-[794px]'
           } mx-auto bg-white border border-slate-200 print:w-full print:max-w-none print:border-none print:my-0 print:p-0 ${
+            subject === 'Math' || subject === 'General Math' ? 'math-paper-prose ' : ''
+          }${
             compactLayout ? 'p-3 space-y-4 print:space-y-2' : 'p-6 sm:p-8 space-y-6 print:space-y-4'
           }`}
         >
@@ -1280,7 +1283,7 @@ export function McqFourSetsModal({
                                 {seg.scenarioTitle ? `: ${seg.scenarioTitle}` : ''}
                               </div>
                               <p className={`${compactLayout ? 'text-[10.5px] leading-[1.28]' : 'text-[12px] leading-snug'} font-medium text-slate-900 mt-0.5`}>
-                                {seg.scenarioText}
+                                <MathText text={seg.scenarioText} preserveLineBreaks />
                               </p>
                             </div>
                           )}
@@ -1312,7 +1315,7 @@ export function McqFourSetsModal({
                                     className={`col-span-5 ${compactLayout ? 'px-2 py-[3px]' : 'px-2.5 py-1.5'} border-r border-slate-300 ${rowIsRtl ? 'text-right' : ''}`}
                                   >
                                     <p className={`${compactLayout ? 'text-[10.5px] leading-[1.24] mb-0.5' : 'text-[12.5px] leading-snug mb-1'} font-medium text-slate-950`}>
-                                      {q.prompt}
+                                      <MathText text={q.prompt} preserveLineBreaks />
                                     </p>
                                     <div
                                       className={`grid grid-cols-2 gap-x-2.5 ${
@@ -1326,7 +1329,7 @@ export function McqFourSetsModal({
                                             <span dir="ltr" className="font-mono font-semibold text-slate-900 shrink-0">
                                               ({letter})
                                             </span>
-                                            <span>{opt}</span>
+                                            <MathText text={opt} />
                                           </div>
                                         );
                                       })}
@@ -1338,7 +1341,7 @@ export function McqFourSetsModal({
                                       dir={rowIsRtl ? 'rtl' : undefined}
                                       className={`${compactLayout ? 'px-2 py-[3px] text-[10.5px] leading-[1.24]' : 'px-2.5 py-1.5 text-[12.5px] leading-snug'} border-r border-slate-300 font-medium text-slate-950 flex items-center ${rowIsRtl ? 'justify-end text-right' : ''}`}
                                     >
-                                      <span>{q.prompt}</span>
+                                      <MathText text={q.prompt} preserveLineBreaks />
                                     </div>
                                     {[0, 1, 2, 3].map((optIdx) => (
                                       <div
@@ -1346,7 +1349,7 @@ export function McqFourSetsModal({
                                         dir={rowIsRtl ? 'rtl' : undefined}
                                         className={`${compactLayout ? 'px-1 py-[3px] text-[10px] leading-tight' : 'px-1.5 py-1.5 text-[11.5px] leading-snug'} border-r border-slate-300 text-slate-800 flex items-center justify-center text-center break-words`}
                                       >
-                                        {q.options[optIdx] ?? ''}
+                                        <MathText text={q.options[optIdx] ?? ''} />
                                       </div>
                                     ))}
                                   </>
@@ -1395,7 +1398,7 @@ export function McqFourSetsModal({
                                 {seg.scenarioTitle ? `: ${seg.scenarioTitle}` : ''}
                               </div>
                               <p className={`${compactLayout ? 'text-[10.5px] leading-[1.28]' : 'text-xs leading-snug'} font-medium text-slate-800 mt-0.5`}>
-                                {seg.scenarioText}
+                                <MathText text={seg.scenarioText} preserveLineBreaks />
                               </p>
                             </div>
                           )}
@@ -1435,7 +1438,7 @@ export function McqFourSetsModal({
                                     >
                                       {idx + 1}.
                                     </span>
-                                    {q.prompt}
+                                    <MathText text={q.prompt} preserveLineBreaks />
                                   </p>
                                   <div
                                     className={`grid grid-cols-2 gap-x-3 ${
@@ -1460,7 +1463,7 @@ export function McqFourSetsModal({
                                               ({letter})
                                             </span>
                                           )}
-                                          <span>{opt}</span>
+                                          <MathText text={opt} />
                                         </div>
                                       );
                                     })}

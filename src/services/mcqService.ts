@@ -302,6 +302,11 @@ export async function generateMCQsFromServer(
       (totalRequestedMcqs === 0 && totalRequestedShort === 0 && totalRequestedLong === 1 && !includeLongOr) ||
       (totalRequestedMcqs <= 4 && totalRequestedShort <= 1 && !includeShortOr && totalRequestedLong === 0));
 
+  const collectedQuestions: MCQQuestion[] = [];
+  const collectedShort: SubjectiveQuestion[] = [];
+  const collectedLong: SubjectiveQuestion[] = [];
+  let suggestedTitle = '';
+
   if (canRunSingleFastCall) {
     const isSingleItem =
       totalRequestedMcqs <= 1 && totalRequestedShort <= 1 && totalRequestedLong <= 1;
@@ -309,12 +314,31 @@ export async function generateMCQsFromServer(
     let fastTimeoutRetries = 0;
     while (true) {
       try {
-        return await executeSingleGenerateCall({
+        const fastRes = await executeSingleGenerateCall({
           ...req,
           questionCount: totalRequestedMcqs,
           shortQuestionCount: totalRequestedShort,
           longQuestionCount: totalRequestedLong,
         });
+        if (!suggestedTitle && fastRes.title) {
+          suggestedTitle = fastRes.title;
+        }
+        const gotEnoughMcqs = fastRes.questions.length >= totalRequestedMcqs;
+        const gotEnoughShort = fastRes.shortQuestions.length >= totalRequestedShort;
+        const gotEnoughLong = fastRes.longQuestions.length >= totalRequestedLong;
+        if (gotEnoughMcqs && gotEnoughShort && gotEnoughLong) {
+          return {
+            ...fastRes,
+            questions: fastRes.questions.slice(0, totalRequestedMcqs),
+            shortQuestions: fastRes.shortQuestions.slice(0, totalRequestedShort),
+            longQuestions: fastRes.longQuestions.slice(0, totalRequestedLong),
+          };
+        }
+        // Seed any valid items returned and fall through to batch loops to top up the remaining count
+        collectedQuestions.push(...fastRes.questions.slice(0, totalRequestedMcqs));
+        collectedShort.push(...fastRes.shortQuestions.slice(0, totalRequestedShort));
+        collectedLong.push(...fastRes.longQuestions.slice(0, totalRequestedLong));
+        break;
       } catch (err) {
         if (isRetryableRateLimitError(err) && fastRlRetries < 3) {
           const waitMs = computeRateLimitWaitMs(err, fastRlRetries);
@@ -340,11 +364,6 @@ export async function generateMCQsFromServer(
     }
   }
 
-  const collectedQuestions: MCQQuestion[] = [];
-  const collectedShort: SubjectiveQuestion[] = [];
-  const collectedLong: SubjectiveQuestion[] = [];
-  let suggestedTitle = '';
-
   const initialShortBatch = includeShortOr ? 3 : 5;
   const initialLongBatch = includeLongOr ? 1 : 2;
   const initialMcqBatch = 8;
@@ -358,12 +377,13 @@ export async function generateMCQsFromServer(
     estimatedBatches >= 10 ? 1350 : estimatedBatches >= 5 ? 750 : 350;
 
   // 1. Generate Short Questions in Netlify-safe batches (well within 10s limit)
-  if (totalRequestedShort > 0) {
+  if (totalRequestedShort > collectedShort.length) {
     let shortBatchSize = initialShortBatch;
-    let shortRemaining = totalRequestedShort;
+    let shortRemaining = totalRequestedShort - collectedShort.length;
     let shortBatchIdx = 0;
     let sameSizeRetries = 0;
     let rateLimitRetries = 0;
+    let consecutiveEmptyShort = 0;
 
     while (shortRemaining > 0 && shortBatchIdx < 50) {
       if (shortBatchIdx > 0 && sameSizeRetries === 0 && rateLimitRetries === 0) {
@@ -433,17 +453,23 @@ export async function generateMCQsFromServer(
       );
       shortRemaining = totalRequestedShort - collectedShort.length;
       shortBatchIdx += 1;
-      if (shortRes.shortQuestions.length === 0) break;
+      if (freshShort.length === 0) {
+        consecutiveEmptyShort += 1;
+        if (consecutiveEmptyShort >= 2) break;
+      } else {
+        consecutiveEmptyShort = 0;
+      }
     }
   }
 
   // 2. Generate Long Questions in Netlify-safe batches (1-2 per call to avoid 10s timeout)
-  if (totalRequestedLong > 0) {
+  if (totalRequestedLong > collectedLong.length) {
     let longBatchSize = initialLongBatch;
-    let longRemaining = totalRequestedLong;
+    let longRemaining = totalRequestedLong - collectedLong.length;
     let longBatchIdx = 0;
     let sameSizeRetries = 0;
     let rateLimitRetries = 0;
+    let consecutiveEmptyLong = 0;
 
     while (longRemaining > 0 && longBatchIdx < 40) {
       if ((longBatchIdx > 0 || collectedShort.length > 0) && sameSizeRetries === 0 && rateLimitRetries === 0) {
@@ -523,7 +549,12 @@ export async function generateMCQsFromServer(
       );
       longRemaining = totalRequestedLong - collectedLong.length;
       longBatchIdx += 1;
-      if (longRes.longQuestions.length === 0) break;
+      if (freshLong.length === 0) {
+        consecutiveEmptyLong += 1;
+        if (consecutiveEmptyLong >= 2) break;
+      } else {
+        consecutiveEmptyLong = 0;
+      }
     }
   }
 
@@ -533,6 +564,7 @@ export async function generateMCQsFromServer(
   let activeBatchSize = initialMcqBatch;
   let sameSizeRetries = 0;
   let rateLimitRetries = 0;
+  let consecutiveEmptyMcqs = 0;
 
   while (remainingGeneral > 0 && batchIndex < 120) {
     if (
@@ -611,19 +643,32 @@ export async function generateMCQsFromServer(
     remainingGeneral = requestedGeneralMcqs - collectedQuestions.length;
     batchIndex += 1;
 
-    if (chunkRes.questions.length === 0) {
-      break;
+    if (freshQuestions.length === 0) {
+      consecutiveEmptyMcqs += 1;
+      if (consecutiveEmptyMcqs >= 2) {
+        break;
+      }
+    } else {
+      consecutiveEmptyMcqs = 0;
     }
   }
 
   // 4. Generate Scenario-Based Sets (1 Scenario + 4 linked MCQs per call, with 2+2 split fallback on timeout)
   if (scenarioSetsCount > 0) {
     const usedScenarioSummaries: string[] = [];
+    const selectedChapterList = Array.isArray(req.selectedChapters)
+      ? req.selectedChapters.map((c) => c.trim()).filter(Boolean)
+      : [];
 
     for (let scenIdx = 1; scenIdx <= scenarioSetsCount; scenIdx += 1) {
       if (collectedQuestions.length > 0 || collectedShort.length > 0 || collectedLong.length > 0 || scenIdx > 1) {
         await new Promise((r) => setTimeout(r, interBatchDelayMs));
       }
+
+      const scenarioFocusChapter =
+        selectedChapterList.length > 0
+          ? selectedChapterList[(scenIdx - 1) % selectedChapterList.length]
+          : req.topic;
 
       const scenAvoid = [
         ...usedScenarioSummaries.slice(-15),
@@ -639,6 +684,7 @@ export async function generateMCQsFromServer(
         try {
           scenRes = await executeSingleGenerateCall({
             ...req,
+            ...(scenarioFocusChapter ? { topic: scenarioFocusChapter } : {}),
             questionCount: scenTargetCount,
             shortQuestionCount: 0,
             longQuestionCount: 0,
@@ -697,6 +743,7 @@ export async function generateMCQsFromServer(
             const needed = mcqsPerScenario - blockQuestions.length;
             const topUpRes = await executeSingleGenerateCall({
               ...req,
+              ...(scenarioFocusChapter ? { topic: scenarioFocusChapter } : {}),
               questionCount: needed,
               shortQuestionCount: 0,
               longQuestionCount: 0,

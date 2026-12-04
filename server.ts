@@ -665,7 +665,7 @@ async function startServer() {
               ? '1st Year / 1st A (HSSC-I — Federal Board FBISE / National Book Foundation NBF)'
               : '2nd Year (HSSC-II — Federal Board FBISE / National Book Foundation NBF)';
 
-      const rawSelectedChapters = Array.isArray(body.selectedChapters)
+      const rawSelectedChapters: string[] = Array.isArray(body.selectedChapters)
         ? body.selectedChapters
             .filter((item: unknown): item is string => typeof item === 'string')
             .map((item: string) => item.trim().slice(0, 120))
@@ -673,7 +673,7 @@ async function startServer() {
             .slice(0, 30)
         : [];
 
-      const rawSyllabusChapters = Array.isArray(body.syllabusChapters)
+      const rawSyllabusChapters: string[] = Array.isArray(body.syllabusChapters)
         ? body.syllabusChapters
             .filter((item: unknown): item is string => typeof item === 'string')
             .map((item: string) => item.trim().slice(0, 120))
@@ -685,17 +685,52 @@ async function startServer() {
         ? 'Punjab Board (BISE / PTB - PCTB)'
         : 'Federal Board (FBISE / NBF)';
 
+      const normalizeChapterKey = (val: string): string =>
+        val
+          .toLowerCase()
+          .replace(/^(?:chapter|ch\.?|unit|lesson)\s*\d+\s*[:.\-–—]?\s*/i, '')
+          .replace(/[^\p{L}\p{N}]+/gu, ' ')
+          .trim();
+
+      const selectedChapterEntries = rawSelectedChapters.map((name) => ({
+        raw: name,
+        key: normalizeChapterKey(name),
+      }));
+      const selectedChapterKeySet = new Set(
+        selectedChapterEntries.map((entry) => entry.key).filter(Boolean),
+      );
+      const unselectedChapters =
+        rawSelectedChapters.length > 0
+          ? rawSyllabusChapters.filter((ch) => {
+              const key = normalizeChapterKey(ch);
+              return Boolean(key) && !selectedChapterKeySet.has(key);
+            })
+          : [];
+      const unselectedChapterEntries = unselectedChapters.map((name) => ({
+        raw: name,
+        key: normalizeChapterKey(name),
+      }));
+
       const nbfChaptersClause =
-        rawSyllabusChapters.length > 0
+        rawSelectedChapters.length === 0 && rawSyllabusChapters.length > 0
           ? `Official ${boardShortName} Units for ${grade} ${subject} (use ONLY these units): ${rawSyllabusChapters.join(' | ')}.`
+          : '';
+
+      const excludedChaptersClause =
+        rawSelectedChapters.length > 0 && unselectedChapters.length > 0
+          ? `STRICTLY FORBIDDEN / UNSELECTED CHAPTERS (ZERO QUESTIONS ALLOWED): The user intentionally did NOT select these chapters — NEVER ask any MCQ, Scenario, Short Question, Long Question, or OR choice from: ${unselectedChapters.join(' | ')}.`
           : '';
 
       const topicClause =
         rawSelectedChapters.length > 0
-          ? `SELECTED CHAPTERS ONLY (${rawSelectedChapters.length} units selected from ${boardShortName}): Generate questions ONLY from these selected chapters/units and distribute questions evenly across ALL of them: ${rawSelectedChapters.join(' | ')}.${rawTopic ? ` Additional focus note: "${rawTopic}".` : ''}`
+          ? `STRICT SELECTED CHAPTERS ONLY (${rawSelectedChapters.length} unit${rawSelectedChapters.length === 1 ? '' : 's'} allowed from ${boardShortName}): Generate EVERY question EXCLUSIVELY from ONLY these selected chapters/units and distribute evenly across them: ${rawSelectedChapters.join(' | ')}. Set each item's "topicTag" to the EXACT chapter name from this allowed list.${rawTopic ? ` Focus summary: "${rawTopic}".` : ''}`
           : rawTopic
             ? `Focus specifically on the ${boardShortName} unit or topic: "${rawTopic}".`
-            : `Cover high-yield units ONLY from the official ${boardShortName} textbook for ${gradeCurriculumLabel} ${subject}.`;
+            : !isPunjab && subject === 'English'
+              ? `Follow the official FBISE Assessment Framework competencies for ${gradeCurriculumLabel} English (SLO grammar & literary devices, unseen prose comprehension passage, poetry stanza analysis, applied grammar/correction, and formal writing tasks) rather than rote chapter recall.`
+              : !isPunjab && subject === 'Urdu'
+                ? `فیڈرل بورڈ اسیسمنٹ فریم ورک (${gradeCurriculumLabel} اردو) کے مطابق غیر درسی نثری تفہیمِ عبارت، شعری تفہیم، قواعد، علمِ بیان و محاورات اور خط/درخواست/مضمون پر مبنی پرچہ تیار کریں — اسباق کی کہانی کے رٹے والے سوالات ہرگز نہ بنائیں۔`
+                : `Cover high-yield units ONLY from the official ${boardShortName} textbook for ${gradeCurriculumLabel} ${subject}.`;
 
       const rawAvoidPrompts = Array.isArray(body.avoidPrompts)
         ? body.avoidPrompts
@@ -712,8 +747,17 @@ async function startServer() {
 
       const languageRule =
         subject === 'Urdu'
-          ? `IMPORTANT: Because the subject is Urdu, write EVERY MCQ, option, short question, long question, and model answer in clean, accurate Urdu script (اردو) aligned with the ${boardShortName} Urdu textbook.`
-          : `Ensure accurate ${boardShortName} textbook facts, dates, definitions, authors, or formulas for both Science and Arts/Humanities streams.`;
+          ? `IMPORTANT: Because the subject is Urdu, write EVERY MCQ, option, short question, long question, and model answer in clean, accurate Urdu script (اردو) aligned with the ${boardShortName} Urdu framework.`
+          : `Ensure accurate ${boardShortName} curriculum facts, terminology, definitions, or formulas for both Science and Arts/Humanities streams.`;
+
+      const mathNotationRule =
+        subject === 'Math' ||
+        subject === 'General Math' ||
+        subject === 'Physics' ||
+        subject === 'Chemistry' ||
+        subject === 'General Science'
+          ? 'MATHEMATICAL NOTATION RULE (STRICT MICROSOFT WORD / CAMBRIDGE LATEX): Format EVERY mathematical expression, equation, variable with exponent/subscript, fraction, radical, inequality, derivative, integral, limit, summation, matrix, determinant, vector, set expression, Greek symbol, angle, and chemical equation in valid LaTeX wrapped in $...$ (inline) or $$...$$ (display) inside JSON strings (double-escaped like "\\\\dfrac{\\\\dd y}{\\\\dd x}"). Always use professional math symbols and operators: \\dfrac{a}{b} for stacked fractions, \\sqrt{x} and \\sqrt[n]{x} for radicals, \\pm / \\mp / \\times / \\div / \\cdot for arithmetic operators, \\leqslant / \\geqslant / \\neq / \\approx / \\equiv / \\propto for relations, \\in / \\notin / \\subset / \\subseteq / \\cup / \\cap / \\emptyset / \\forall / \\exists / \\Rightarrow / \\Leftrightarrow / \\therefore for sets and logic, \\dd for upright differentials ($\\dfrac{\\dd y}{\\dd x}$, $\\int_{a}^{b} f(x)\\,\\dd x$), \\sum_{k=1}^{n}, \\lim_{x \\to 0}, \\partial, \\infty for calculus/series, \\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix} and \\begin{vmatrix} a & b \\\\ c & d \\end{vmatrix} for matrices/determinants, \\begin{cases}...\\end{cases} for piecewise functions, \\ee for Euler constant, \\ii for imaginary unit, \\RR / \\NN / \\ZZ / \\QQ / \\CC for number sets ($x \\in \\RR$), \\vecb{F} / \\mat{A} for vectors/matrices, ^{\\\\circ} for degrees, and upright \\ln / \\lg / \\sin / \\cos / \\tan / \\arcsin / \\arccos / \\arctan. NEVER output raw ASCII math like x^2, dy/dx, <=, >=, !=, +-, *, sqrt(x), or a/b outside $...$ delimiters.'
+          : '';
 
       const subjectStyleRule =
         subject === 'Physics' ||
@@ -723,18 +767,26 @@ async function startServer() {
         subject === 'General Science'
           ? `SUBJECT PAPER STYLE (${grade} ${subject}): Match authentic ${boardShortName} SLO-based model papers — Section-B short questions must test conceptual reasoning, definitions/laws with formulas or biological mechanisms, and short calculations/code/diagrams; Section-C long questions (${longMarks} marks) should follow the board two-part or structured style (e.g. "(a) ... (b) ..." combining theory/mechanism with analytical, numerical, or application sub-parts when appropriate).`
           : subject === 'Math' || subject === 'General Math'
-            ? `SUBJECT PAPER STYLE (${grade} ${subject}): Match authentic ${boardShortName} model papers — include exact equations/proofs/theorems and multi-step numerical/algebraic problem solving appropriate for ${longMarks}-mark Section-C questions and ${shortMarks}-mark Section-B parts.`
+            ? `SUBJECT PAPER STYLE (${grade} ${subject}): Match authentic ${boardShortName} model papers — include exact LaTeX equations/proofs/theorems and multi-step numerical/algebraic problem solving appropriate for ${longMarks}-mark Section-C questions and ${shortMarks}-mark Section-B parts.`
             : subject === 'English'
-              ? `SUBJECT PAPER STYLE (${grade} ${subject}): Match authentic ${boardShortName} model papers — MCQs on vocabulary, grammar, and textual comprehension; Section-B short parts on reading/stanza comprehension, literary devices, and grammar; Section-C long questions (${longMarks} marks) on structured composition (essay, formal letter/application, report, or critical literary analysis).`
+              ? !isPunjab
+                ? `SUBJECT PAPER STYLE (${grade} English — FBISE ASSESSMENT FRAMEWORK): Strictly follow FBISE Competency-Based English Model Paper (NEVER ask rote textbook lesson-story trivia): (1) Section-A MCQs MUST test SLO grammar & literary competence (parts of speech, noun/adjective/adverb/prepositional phrases & clauses, conditionals, active/passive, direct/indirect narration, transitional devices, figures of speech, contextual vocabulary). (2) Section-B Short Questions MUST begin with a cohesive UNSEEN PROSE COMPREHENSION PASSAGE embedded in the first part (labeled [UNSEEN PASSAGE]) followed by comprehension/inference/vocabulary questions, plus a short POETRY STANZA comprehension (paraphrase/theme/poetic devices) and Applied Grammar/Sentence Correction/Punctuation parts. (3) Section-C Long Questions (${longMarks} marks) MUST test structured composition with OR choice: Formal Letter/Application/Report, Narrative/Expository Essay, and Dialogue/Précis/Translation.`
+                : `SUBJECT PAPER STYLE (${grade} ${subject}): Match authentic ${boardShortName} model papers — MCQs on vocabulary, grammar, and textual comprehension; Section-B short parts on reading/stanza comprehension, literary devices, and grammar; Section-C long questions (${longMarks} marks) on structured composition (essay, formal letter/application, report, or critical literary analysis).`
               : subject === 'Urdu'
-                ? `SUBJECT PAPER STYLE (${grade} ${subject}): Match authentic ${boardShortName} Urdu model papers — write all stems in Urdu script covering حصہ معروضی (معروضی سوالات), حصہ دوم مختصر سوالات / تشریح اشعار و نثر / قواعد, and حصہ سوم مضمون، خط/درخواست یا تفصیلی سوالات.`
+                ? !isPunjab
+                  ? `SUBJECT PAPER STYLE (${grade} Urdu — FBISE ASSESSMENT FRAMEWORK): فیڈرل بورڈ اردو ماڈل پیپر کے اسیسمنٹ فریم ورک کی مکمل پابندی کریں (سبق کی کہانی کے رٹے والے سوالات ہرگز نہ بنائیں)۔ تمام سوالات و جوابات معیاری اردو رسم الخط میں لکھیں: (1) حصہ معروضی: قواعد، مطابقت، مرکبات، علمِ بیان (تشبیہ، استعارہ، تلمیح، کنایہ)، علمِ بدیع، اصنافِ سخن اور محاورات؛ (2) حصہ دوم مختصر سوالات: ابتدا میں ایک مختصر غیر درسی نثری پیراگراف [تفہیمِ عبارت] مع تفہیمی سوالات، نظم و غزل کے اشعار کی تفہیم و مرکزی خیال اور عملی قواعد؛ (3) حصہ سوم تفصیلی سوالات (${longMarks} نمبر): اقتباس کی تشریح مع سیاق و سباق، اشعار کی تشریح، خط/درخواست/مکالمہ/روداد، تلخیص اور مضمون نویسی۔`
+                  : `SUBJECT PAPER STYLE (${grade} ${subject}): Match authentic ${boardShortName} Urdu model papers — write all stems in Urdu script covering حصہ معروضی (معروضی سوالات), حصہ دوم مختصر سوالات / تشریح اشعار و نثر / قواعد, and حصہ سوم مضمون، خط/درخواست یا تفصیلی سوالات.`
                 : subject === 'Islamiat' || subject === 'Islamic Studies' || subject === 'Pakistan Studies'
-                  ? `SUBJECT PAPER STYLE (${grade} ${subject}): Match authentic ${boardShortName} model papers — base Section-B short parts on concise SLO concepts, Quranic/Hadith or historical/constitutional points, and Section-C long questions (${longMarks} marks) on comprehensive analytical answers.`
-                  : `SUBJECT PAPER STYLE (${grade} ${subject}): Match authentic ${boardShortName} Arts & Humanities model papers with precise concepts in Section-B and structured ${longMarks}-mark analytical essays in Section-C.`;
+                  ? `SUBJECT PAPER STYLE (${grade} ${subject}): Match authentic ${boardShortName} model papers — base Section-B short parts on concise SLO concepts, Quranic/Hadith or historical/constitutional analysis, and Section-C long questions (${longMarks} marks) on comprehensive analytical answers.`
+                  : `SUBJECT PAPER STYLE (${grade} ${subject}): Match authentic ${boardShortName} Arts & Humanities model papers — prioritize SLO Cognitive Balance (Understanding, Analytical Reasoning, and Pakistan/Real-World Case Application rather than rote memorization) with concise concepts in Section-B and structured ${longMarks}-mark analytical essays in Section-C.`;
 
       const boardLockRule = isPunjab
-        ? 'STRICT SYLLABUS LOCK (PUNJAB BOARD PTB / PCTB / PECTAA ONLY): Use ONLY the official Punjab Curriculum and Textbook Board (PTB / PCTB / PECTAA) textbooks prescribed by Punjab BISE Boards (Lahore, Rawalpindi, Multan, Gujranwala, Faisalabad, Sargodha, Bahawalpur). Follow ONLY the Punjab Board unit sequence provided in syllabusChapters across Sciences (Physics, Chemistry, Biology, Math, Computer Science), Compulsory subjects (English, Urdu, Islamiat, Pakistan Studies), and Arts/Humanities. For 11th/1st Year English use Book I & Book III Plays/Poems; for 12th English use Book II & Goodbye Mr. Chips; for 10th Computer Science use C Language; for 9th Computer Science use Computer Science & Entrepreneurship; for 11th/12th Computer Science use PTB IT/Database & C Language. NEVER use Federal Board National Book Foundation (NBF) chapters.'
-        : 'STRICT SYLLABUS LOCK (FEDERAL BOARD NBF ONLY): Use ONLY the new National Book Foundation (NBF / FBISE Islamabad) SLO-based textbook units. NEVER generate questions from Punjab Textbook Board (PTB / PCTB), Sindh Board, or old pre-SNC syllabi (for example, in 11th/1st Year English NEVER use "Button, Button", "Clearing in the Sky", "Dark They Were", "Responsibilities of Youth", "His First Flight", "Good Timber", or "Mr. Chips" — use ONLY the official NBF units like Family Values in Pakistan, Shooting Stars, The Wind, Butterflies, Clean Water and Sanitation, The Darkling Thrush, World Heritage Sites in Pakistan, Social Media, Sunshine After Rain, The Small Woman, The Three Questions, Break Break Break, Blow Blow Thou Winter Wind, Choice of a Profession, The Ninny, Fourteen, The Last Leaf).';
+        ? rawSelectedChapters.length > 0
+          ? 'STRICT SYLLABUS LOCK (PUNJAB BOARD PTB / PCTB / PECTAA — SELECTED CHAPTERS ONLY): Use ONLY the official Punjab Textbook Board (PTB / PCTB / PECTAA) content for the user-selected chapters ONLY. NEVER include Federal Board (NBF) units or any unselected chapter.'
+          : 'STRICT SYLLABUS LOCK (PUNJAB BOARD PTB / PCTB / PECTAA ONLY): Use ONLY the official Punjab Curriculum and Textbook Board (PTB / PCTB / PECTAA) textbooks prescribed by Punjab BISE Boards (Lahore, Rawalpindi, Multan, Gujranwala, Faisalabad, Sargodha, Bahawalpur). Follow ONLY the Punjab Board unit sequence provided in syllabusChapters across Sciences (Physics, Chemistry, Biology, Math, Computer Science), Compulsory subjects (English, Urdu, Islamiat, Pakistan Studies), and Arts/Humanities. For 11th/1st Year English use Book I & Book III Plays/Poems; for 12th English use Book II & Goodbye Mr. Chips; for 10th Computer Science use C Language; for 9th Computer Science use Computer Science & Entrepreneurship; for 11th/12th Computer Science use PTB IT/Database & C Language. NEVER use Federal Board National Book Foundation (NBF) chapters.'
+        : rawSelectedChapters.length > 0
+          ? 'STRICT SYLLABUS LOCK (FEDERAL BOARD NBF — SELECTED CHAPTERS ONLY): Use ONLY the official National Book Foundation (NBF / FBISE Islamabad) SLO-based content for the user-selected chapters ONLY. NEVER include Punjab Board (PTB) units or any unselected NBF chapter.'
+          : 'STRICT SYLLABUS LOCK (FEDERAL BOARD NBF ONLY): Use ONLY the new National Book Foundation (NBF / FBISE Islamabad) SLO-based textbook units. NEVER generate questions from Punjab Textbook Board (PTB / PCTB), Sindh Board, or old pre-SNC syllabi (for example, in 11th/1st Year English NEVER use "Button, Button", "Clearing in the Sky", "Dark They Were", "Responsibilities of Youth", "His First Flight", "Good Timber", or "Mr. Chips" — use ONLY the official NBF units like Family Values in Pakistan, Shooting Stars, The Wind, Butterflies, Clean Water and Sanitation, The Darkling Thrush, World Heritage Sites in Pakistan, Social Media, Sunshine After Rain, The Small Woman, The Three Questions, Break Break Break, Blow Blow Thou Winter Wind, Choice of a Profession, The Ninny, Fourteen, The Last Leaf).';
 
       const fbiseCoreBaselineRule = !isPunjab
         ? rawFbiseExclusionClause ||
@@ -805,25 +857,39 @@ async function startServer() {
         `- Subject: ${subject}`,
         `- Difficulty Tier: ${difficulty}`,
         `- Syllabus Focus: ${topicClause}`,
+        ...(excludedChaptersClause ? [`- ${excludedChaptersClause}`] : []),
         ...(nbfChaptersClause ? [`- ${nbfChaptersClause}`] : []),
         '',
         'Required Paper Sections:',
         ...sectionRequirements,
         '',
         'Quality Rules:',
-        `1. Align terminology, formulas, units, definitions, dates, and concepts strictly with the ${boardShortName} textbook.`,
+        `1. Align terminology, formulas, units, definitions, dates, and concepts strictly with the ${boardShortName} curriculum.`,
         '2. Avoid ambiguous "All of the above" or "None of the above" MCQ options unless strictly appropriate.',
         `3. ${languageRule}`,
         `4. ${subjectStyleRule}`,
         `5. ${boardLockRule}`,
-        ...(fbiseCoreBaselineRule ? [`6. ${fbiseCoreBaselineRule}`] : []),
-        ...(fbiseMcqCognitiveRule ? [`7. ${fbiseMcqCognitiveRule}`] : []),
-        ...(avoidClause ? [`8. ${avoidClause}`] : []),
+        ...(mathNotationRule ? [`6. ${mathNotationRule}`] : []),
+        ...(fbiseCoreBaselineRule ? [`${mathNotationRule ? 7 : 6}. ${fbiseCoreBaselineRule}`] : []),
+        ...(fbiseMcqCognitiveRule ? [`- ${fbiseMcqCognitiveRule}`] : []),
+        ...(avoidClause ? [`- ${avoidClause}`] : []),
       ].join('\n');
 
-      const systemInstruction = isPunjab
-        ? 'You are a senior Punjab Board (BISE Lahore / Rawalpindi) paper setter specializing in Punjab Textbook Board (PTB / PCTB) textbooks across Sciences, Compulsory subjects, and Arts/Humanities for 9th, 10th, 1st Year (11th), and 2nd Year (12th). Return strictly valid JSON matching the schema.'
-        : 'You are a senior Federal Board (FBISE, Islamabad) paper setter specializing in National Book Foundation (NBF) SLO-based textbooks across Sciences, Compulsory subjects, and Arts/Humanities for 9th (SSC-I), 10th (SSC-II), 1st Year / 1st A (HSSC-I), and 2nd Year (HSSC-II). Return strictly valid JSON matching the schema.';
+      const selectedScopeGuard =
+        rawSelectedChapters.length > 0
+          ? ` CRITICAL SCOPE LOCK: Restrict 100% of questions exclusively to ONLY these user-selected chapters: [${rawSelectedChapters.join(' | ')}]. Any question from any other chapter is strictly forbidden.`
+          : '';
+
+      const systemInstruction = (
+        isPunjab
+          ? 'You are a senior Punjab Board (BISE Lahore / Rawalpindi) paper setter specializing in Punjab Textbook Board (PTB / PCTB) textbooks across Sciences, Compulsory subjects, and Arts/Humanities for 9th, 10th, 1st Year (11th), and 2nd Year (12th). Return strictly valid JSON matching the schema.'
+          : 'You are a senior Federal Board (FBISE, Islamabad) paper setter specializing in National Book Foundation (NBF) SLO-based textbooks across Sciences, Compulsory subjects, and Arts/Humanities for 9th (SSC-I), 10th (SSC-II), 1st Year / 1st A (HSSC-I), and 2nd Year (HSSC-II). Return strictly valid JSON matching the schema.'
+      ) + selectedScopeGuard;
+
+      const topicTagDescription =
+        rawSelectedChapters.length > 0
+          ? `Exact chapter name strictly from the selected list: ${rawSelectedChapters.join(' | ')}`
+          : 'Chapter or topic name.';
 
       const modelsToTry = ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'] as const;
       let response;
@@ -884,7 +950,7 @@ async function startServer() {
                         },
                         topicTag: {
                           type: Type.STRING,
-                          description: 'Chapter or topic name.',
+                          description: topicTagDescription,
                         },
                       },
                       required: ['prompt', 'options', 'correctIndex', 'explanation', 'topicTag'],
@@ -917,7 +983,7 @@ async function startServer() {
                           : {}),
                         topicTag: {
                           type: Type.STRING,
-                          description: 'Chapter or topic name.',
+                          description: topicTagDescription,
                         },
                       },
                       required: includeShortOr
@@ -952,7 +1018,7 @@ async function startServer() {
                           : {}),
                         topicTag: {
                           type: Type.STRING,
-                          description: 'Chapter or topic name.',
+                          description: topicTagDescription,
                         },
                       },
                       required: includeLongOr
@@ -1057,10 +1123,57 @@ async function startServer() {
           ? `scen-${scenarioIndex}`
           : '';
 
+      const matchesAnyChapter = (normText: string, entries: Array<{ raw: string; key: string }>): boolean => {
+        if (!normText || entries.length === 0) return false;
+        return entries.some(({ key }) => {
+          if (!key) return false;
+          if (normText === key) return true;
+          if (normText.length >= 4 && key.length >= 4 && (normText.includes(key) || key.includes(normText))) {
+            return true;
+          }
+          return false;
+        });
+      };
+
+      const isFromUnselectedChapter = (
+        topicTagRaw: string,
+        promptText: string,
+        orPromptText?: string,
+      ): boolean => {
+        if (rawSelectedChapters.length === 0 || unselectedChapterEntries.length === 0) {
+          return false;
+        }
+        const normTag = normalizeChapterKey(topicTagRaw);
+        const tagMatchesSelected = matchesAnyChapter(normTag, selectedChapterEntries);
+        if (!tagMatchesSelected && matchesAnyChapter(normTag, unselectedChapterEntries)) {
+          return true;
+        }
+
+        const combinedPromptNorm = normalizeChapterKey(
+          `${promptText} ${orPromptText ?? ''}`,
+        );
+        if (!tagMatchesSelected) {
+          const promptMentionsUnselected = unselectedChapterEntries.some(
+            ({ key }) => key.length >= 10 && combinedPromptNorm.includes(key),
+          );
+          if (promptMentionsUnselected) {
+            return true;
+          }
+        }
+        return false;
+      };
+
       const sanitizedQuestions: GeneratedQuestion[] = questionCount > 0
         ? (parsed.questions ?? [])
-            .slice(0, questionCount)
             .filter((q) => typeof q.prompt === 'string' && Array.isArray(q.options) && q.options.length >= 4)
+            .filter(
+              (q) =>
+                !isFromUnselectedChapter(
+                  String(q.topicTag ?? ''),
+                  String(q.prompt ?? ''),
+                ),
+            )
+            .slice(0, questionCount)
             .map((q) => {
               const opts = q.options!.slice(0, 4).map((opt) => String(opt).trim().slice(0, 300)) as [
                 string,
@@ -1076,7 +1189,7 @@ async function startServer() {
                 options: opts,
                 correctIndex: idx,
                 explanation: String(q.explanation ?? 'Verified curriculum answer.').trim().slice(0, 600),
-                topicTag: String(q.topicTag ?? subject).trim().slice(0, 80),
+                topicTag: String(q.topicTag ?? subject).trim().slice(0, 120),
                 ...(resolvedScenarioText
                   ? {
                       scenarioId: resolvedScenarioId,
@@ -1090,8 +1203,16 @@ async function startServer() {
 
       const sanitizedShortQuestions: GeneratedSubjectiveQuestion[] = shortQuestionCount > 0
         ? (parsed.shortQuestions ?? [])
-            .slice(0, shortQuestionCount)
             .filter((q) => typeof q.prompt === 'string' && q.prompt.trim().length > 0)
+            .filter(
+              (q) =>
+                !isFromUnselectedChapter(
+                  String(q.topicTag ?? ''),
+                  String(q.prompt ?? ''),
+                  typeof q.orPrompt === 'string' ? q.orPrompt : '',
+                ),
+            )
+            .slice(0, shortQuestionCount)
             .map((q) => {
               const orPrompt = typeof q.orPrompt === 'string' ? q.orPrompt.trim().slice(0, 800) : '';
               const orSuggestedAnswer = typeof q.orSuggestedAnswer === 'string'
@@ -1101,7 +1222,7 @@ async function startServer() {
                 prompt: String(q.prompt).trim().slice(0, 800),
                 suggestedAnswer: String(q.suggestedAnswer ?? 'Refer to textbook explanation.').trim().slice(0, 1200),
                 marks: shortMarks,
-                topicTag: String(q.topicTag ?? subject).trim().slice(0, 80),
+                topicTag: String(q.topicTag ?? subject).trim().slice(0, 120),
                 ...(orPrompt ? { orPrompt } : {}),
                 ...(orPrompt && orSuggestedAnswer ? { orSuggestedAnswer } : {}),
               };
@@ -1110,8 +1231,16 @@ async function startServer() {
 
       const sanitizedLongQuestions: GeneratedSubjectiveQuestion[] = longQuestionCount > 0
         ? (parsed.longQuestions ?? [])
-            .slice(0, longQuestionCount)
             .filter((q) => typeof q.prompt === 'string' && q.prompt.trim().length > 0)
+            .filter(
+              (q) =>
+                !isFromUnselectedChapter(
+                  String(q.topicTag ?? ''),
+                  String(q.prompt ?? ''),
+                  typeof q.orPrompt === 'string' ? q.orPrompt : '',
+                ),
+            )
+            .slice(0, longQuestionCount)
             .map((q, idx) => {
               const orPrompt = typeof q.orPrompt === 'string' ? q.orPrompt.trim().slice(0, 1200) : '';
               const orSuggestedAnswer = typeof q.orSuggestedAnswer === 'string'
@@ -1122,7 +1251,7 @@ async function startServer() {
                 prompt: String(q.prompt).trim().slice(0, 1200),
                 suggestedAnswer: String(q.suggestedAnswer ?? 'Refer to textbook detailed answer.').trim().slice(0, 2400),
                 marks: itemMarks,
-                topicTag: String(q.topicTag ?? subject).trim().slice(0, 80),
+                topicTag: String(q.topicTag ?? subject).trim().slice(0, 120),
                 ...(orPrompt ? { orPrompt } : {}),
                 ...(orPrompt && orSuggestedAnswer ? { orSuggestedAnswer } : {}),
               };
@@ -1134,7 +1263,7 @@ async function startServer() {
         sanitizedShortQuestions.length === 0 &&
         sanitizedLongQuestions.length === 0
       ) {
-        res.status(502).json({ error: 'Failed to generate valid questions. Please try again.' });
+        res.status(502).json({ error: 'Generated items fell outside selected chapters; retrying strictly within selected chapters.' });
         return;
       }
 

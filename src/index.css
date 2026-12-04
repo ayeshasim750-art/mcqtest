@@ -61,3 +61,101 @@
     overflow: visible !important;
   }
 }
+
+/* Cambridge / Microsoft Word (Cambria Math) typography & spacing */
+mjx-container[jax="CHTML"] {
+  padding: 0 0.12em;
+}
+
+mjx-container[jax="CHTML"][display="true"] {
+  margin: 1.15em 0 !important;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.35em 0;
+}
+
+.math-inline-node {
+  display: inline-block;
+  padding: 0 0.12em;
+  vertical-align: baseline;
+}
+
+.math-display-block {
+  display: block;
+  margin: 1.15em 0;
+  padding: 0.35em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  text-align: center;
+}
+
+.math-display-block .katex-display {
+  margin: 0 !important;
+}
+
+.katex {
+  font-size: 1.06em;
+  line-height: 1.25;
+}
+
+.math-paper-prose {
+  font-family: "Cambria", "Georgia", "Times New Roman", serif;
+}
+
+.cambridge-paper-sheet {
+  font-family: "Cambria", "Georgia", "Times New Roman", serif;
+  font-size: 16px;
+  line-height: 1.75;
+  color: #111111;
+  background-color: #ffffff;
+}
+
+.cambridge-paper-sheet h1,
+.cambridge-paper-sheet h2 {
+  font-family: "Cambria", "Georgia", "Times New Roman", serif;
+  font-weight: 700;
+  color: #111111;
+  border-bottom: 1.5px solid #222222;
+  padding-bottom: 0.35rem;
+  margin-bottom: 1.25rem;
+}
+
+.cambridge-paper-sheet .question-block {
+  margin-bottom: 1.75rem;
+}
+
+.cambridge-paper-sheet .marks {
+  float: right;
+  font-weight: 700;
+  margin-left: 0.75rem;
+}
+
+.cambridge-paper-sheet .mcq-options,
+.mcq-options-cambridge {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-top: 0.65rem;
+}
+
+@media (max-width: 600px) {
+  .cambridge-paper-sheet .mcq-options,
+  .mcq-options-cambridge {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media print {
+  .cambridge-paper-sheet {
+    background: #ffffff !important;
+    color: #111111 !important;
+    font-size: 16px !important;
+    line-height: 1.75 !important;
+  }
+
+  .cambridge-paper-sheet .question-block {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
+

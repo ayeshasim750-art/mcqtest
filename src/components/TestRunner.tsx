@@ -25,6 +25,7 @@ import {
 } from '../types';
 import { submitTestAttempt } from '../services/mcqService';
 import { getEffectiveTestEndMs } from '../utils/studentRecord';
+import { MathText } from './MathText';
 
 interface TestRunnerProps {
   test: MCQTest;
@@ -1013,7 +1014,9 @@ export function TestRunner({
                       </span>
                     </div>
 
-                    <p className="text-base font-medium text-slate-900 mb-4">{q.prompt}</p>
+                    <p className="text-base font-medium text-slate-900 mb-4">
+                      <MathText text={q.prompt} preserveLineBreaks />
+                    </p>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-4">
                       {q.options.map((opt, optIdx) => {
@@ -1032,7 +1035,7 @@ export function TestRunner({
                             }`}
                           >
                             <span className="font-mono font-semibold">{letter}.</span>
-                            <span>{opt}</span>
+                            <MathText text={opt} />
                           </div>
                         );
                       })}
@@ -1041,7 +1044,7 @@ export function TestRunner({
                     {q.explanation && (
                       <p className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5">
                         <span className="font-semibold text-slate-800">Explanation: </span>
-                        {q.explanation}
+                        <MathText text={q.explanation} preserveLineBreaks />
                       </p>
                     )}
                   </div>
@@ -1066,11 +1069,15 @@ export function TestRunner({
                       [{sq.marks} Marks]
                     </span>
                   </div>
-                  <p className="text-base font-medium text-slate-900">{sq.prompt}</p>
+                  <p className="text-base font-medium text-slate-900">
+                    <MathText text={sq.prompt} preserveLineBreaks />
+                  </p>
                   {sq.orPrompt?.trim() && (
                     <div className="pt-1 border-t border-teal-100">
                       <span className="text-[11px] font-bold uppercase tracking-widest text-teal-700">OR</span>
-                      <p className="text-base font-medium text-slate-900 mt-0.5">{sq.orPrompt.trim()}</p>
+                      <p className="text-base font-medium text-slate-900 mt-0.5">
+                        <MathText text={sq.orPrompt.trim()} preserveLineBreaks />
+                      </p>
                     </div>
                   )}
                   <div className="bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 text-sm text-slate-800">
@@ -1084,13 +1091,13 @@ export function TestRunner({
                       {sq.suggestedAnswer && (
                         <div>
                           <span className="font-semibold block mb-0.5">Model Answer / Key Points:</span>
-                          {sq.suggestedAnswer}
+                          <MathText text={sq.suggestedAnswer} preserveLineBreaks />
                         </div>
                       )}
                       {sq.orSuggestedAnswer?.trim() && (
                         <div className="pt-1 border-t border-teal-200/70">
                           <span className="font-semibold block mb-0.5">OR Alternative Model Answer:</span>
-                          {sq.orSuggestedAnswer.trim()}
+                          <MathText text={sq.orSuggestedAnswer.trim()} preserveLineBreaks />
                         </div>
                       )}
                     </div>
@@ -1116,11 +1123,15 @@ export function TestRunner({
                       [{lq.marks} Marks]
                     </span>
                   </div>
-                  <p className="text-base font-medium text-slate-900">{lq.prompt}</p>
+                  <p className="text-base font-medium text-slate-900">
+                    <MathText text={lq.prompt} preserveLineBreaks />
+                  </p>
                   {lq.orPrompt?.trim() && (
                     <div className="pt-1 border-t border-indigo-100">
                       <span className="text-[11px] font-bold uppercase tracking-widest text-indigo-700">OR</span>
-                      <p className="text-base font-medium text-slate-900 mt-0.5">{lq.orPrompt.trim()}</p>
+                      <p className="text-base font-medium text-slate-900 mt-0.5">
+                        <MathText text={lq.orPrompt.trim()} preserveLineBreaks />
+                      </p>
                     </div>
                   )}
                   <div className="bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 text-sm text-slate-800 whitespace-pre-line">
@@ -1134,13 +1145,13 @@ export function TestRunner({
                       {lq.suggestedAnswer && (
                         <div>
                           <span className="font-semibold block mb-0.5">Solution Outline / Marking Points:</span>
-                          {lq.suggestedAnswer}
+                          <MathText text={lq.suggestedAnswer} />
                         </div>
                       )}
                       {lq.orSuggestedAnswer?.trim() && (
                         <div className="pt-1 border-t border-indigo-200/70">
                           <span className="font-semibold block mb-0.5">OR Alternative Solution Outline:</span>
-                          {lq.orSuggestedAnswer.trim()}
+                          <MathText text={lq.orSuggestedAnswer.trim()} />
                         </div>
                       )}
                     </div>
@@ -1374,13 +1385,15 @@ export function TestRunner({
                       Scenario Context (MCQs {scenStart + 1}–{scenEnd + 1})
                       {activeQ.scenarioTitle ? `: ${activeQ.scenarioTitle}` : ''}
                     </div>
-                    <p className="text-sm text-slate-800 leading-relaxed">{scenText}</p>
+                    <p className="text-sm text-slate-800 leading-relaxed">
+                      <MathText text={scenText} preserveLineBreaks />
+                    </p>
                   </div>
                 );
               })()}
 
               <h2 className="text-lg sm:text-xl font-medium text-slate-900 leading-relaxed mb-6">
-                {activeQ.prompt}
+                <MathText text={activeQ.prompt} preserveLineBreaks />
               </h2>
 
               <div className="space-y-3 mb-6">
@@ -1425,7 +1438,7 @@ export function TestRunner({
                         >
                           {isGreenOpt ? '✓' : isWrongUserOpt ? '✕' : letter}
                         </span>
-                        <span className="text-sm sm:text-base pt-0.5">{opt}</span>
+                        <span className="text-sm sm:text-base pt-0.5"><MathText text={opt} /></span>
                       </div>
                       {isGreenOpt && (
                         <span className="shrink-0 inline-flex items-center gap-1 text-xs font-bold text-emerald-700 pt-1">
@@ -1473,7 +1486,7 @@ export function TestRunner({
                   </div>
                   {activeQ.explanation && (
                     <p className="text-[11.5px] opacity-90 pt-0.5">
-                      <strong>Explanation:</strong> {activeQ.explanation}
+                      <strong>Explanation:</strong> <MathText text={activeQ.explanation} preserveLineBreaks />
                     </p>
                   )}
                 </div>
@@ -1631,7 +1644,7 @@ export function TestRunner({
                     <div className="flex-1 space-y-1">
                       <p className="text-sm sm:text-base font-medium text-slate-900">
                         <span className="font-mono font-semibold mr-2">{idx + 1}.</span>
-                        {sq.prompt}
+                        <MathText text={sq.prompt} preserveLineBreaks />
                       </p>
                       {sq.orPrompt?.trim() && (
                         <>
@@ -1639,7 +1652,7 @@ export function TestRunner({
                             — OR —
                           </div>
                           <p className="text-sm sm:text-base font-medium text-slate-900 pl-6">
-                            {sq.orPrompt.trim()}
+                            <MathText text={sq.orPrompt.trim()} preserveLineBreaks />
                           </p>
                         </>
                       )}
@@ -1693,7 +1706,7 @@ export function TestRunner({
                     <div className="flex-1 space-y-1">
                       <p className="text-sm sm:text-base font-medium text-slate-900">
                         <span className="font-mono font-semibold mr-2">{idx + 1}.</span>
-                        {lq.prompt}
+                        <MathText text={lq.prompt} preserveLineBreaks />
                       </p>
                       {lq.orPrompt?.trim() && (
                         <>
@@ -1701,7 +1714,7 @@ export function TestRunner({
                             — OR —
                           </div>
                           <p className="text-sm sm:text-base font-medium text-slate-900 pl-6">
-                            {lq.orPrompt.trim()}
+                            <MathText text={lq.orPrompt.trim()} preserveLineBreaks />
                           </p>
                         </>
                       )}

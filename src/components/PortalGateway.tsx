@@ -35,6 +35,7 @@ import {
   getSyllabusChapters,
 } from '../types';
 import { DeveloperFooter } from './DeveloperFooter';
+import { CambridgeMathSampleModal } from './CambridgeMathSampleModal';
 
 interface PortalGatewayProps {
   onSelectPortal: (role: UserRole, initialMode?: 'login' | 'register') => void;
@@ -109,6 +110,7 @@ function SubjectIcon({ subject, className }: { subject: SubjectName; className?:
 export function PortalGateway({ onSelectPortal }: PortalGatewayProps) {
   const [heroImageError, setHeroImageError] = useState(false);
   const [subjectImgErrors, setSubjectImgErrors] = useState<Record<string, boolean>>({});
+  const [showCambridgeMathModal, setShowCambridgeMathModal] = useState(false);
   const activeEdition = getActiveEditionClass();
   const buildLocked = isBuildLockedEdition();
   const isRestrictedEdition = isEditionRestricted(activeEdition);
@@ -180,6 +182,13 @@ export function PortalGateway({ onSelectPortal }: PortalGatewayProps) {
               className="hover:text-teal-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Teacher Login
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowCambridgeMathModal(true)}
+              className="hover:text-indigo-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Math Typography
             </button>
           </nav>
 
@@ -283,6 +292,13 @@ export function PortalGateway({ onSelectPortal }: PortalGatewayProps) {
                     className="px-5 py-2.5 text-sm font-semibold text-teal-800 bg-teal-50 border border-teal-300 hover:bg-teal-100 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     Teacher Registration
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowCambridgeMathModal(true)}
+                    className="px-4 py-2.5 text-sm font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Cambridge Math Sheet
                   </button>
                 </div>
 
@@ -748,6 +764,9 @@ export function PortalGateway({ onSelectPortal }: PortalGatewayProps) {
       </main>
 
       <DeveloperFooter />
+      {showCambridgeMathModal && (
+        <CambridgeMathSampleModal onClose={() => setShowCambridgeMathModal(false)} />
+      )}
     </div>
   );
 }

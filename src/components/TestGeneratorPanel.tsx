@@ -48,7 +48,9 @@ import {
   isFbiseExcludedChapter,
 } from '../data/fbiseExclusions';
 import { PrintablePaperModal } from './PrintablePaperModal';
+import { MathText, hasMathNotation } from './MathText';
 import { McqFourSetsModal } from './McqFourSetsModal';
+import { CambridgeMathSampleModal } from './CambridgeMathSampleModal';
 
 function isoToDateTimeLocal(iso: string | undefined): string {
   if (!iso || !iso.trim()) return '';
@@ -117,6 +119,7 @@ export function TestGeneratorPanel({
   const [difficulty, setDifficulty] = useState<DifficultyTier>('Standard');
   const [questionCount, setQuestionCount] = useState<number>(initialPattern.mcqCount);
   const [shortQuestionCount, setShortQuestionCount] = useState<number>(initialPattern.shortCount);
+  const [showCambridgeMathModal, setShowCambridgeMathModal] = useState(false);
   const [longQuestionCount, setLongQuestionCount] = useState<number>(initialPattern.longCount);
   const [includeShortOr, setIncludeShortOr] = useState(initialPattern.shortHasOr);
   const [includeLongOr, setIncludeLongOr] = useState(initialPattern.longHasOr);
@@ -348,13 +351,18 @@ export function TestGeneratorPanel({
       setShortQuestions(res.shortQuestions);
       setLongQuestions(nextLongQuestions);
 
-      if (creatorRole === 'teacher') {
-        const teacherEmail = firebaseUser?.email || userProfile?.email || '';
-        if (teacherEmail) {
+      if (creatorRole === 'teacher' || creatorRole === 'admin') {
+        const actorUid = firebaseUser?.uid || creatorUid;
+        const actorEmail = firebaseUser?.email || userProfile?.email || '';
+        const actorName =
+          creatorName.trim() ||
+          userProfile?.fullName?.trim() ||
+          (creatorRole === 'admin' ? 'Administrator' : 'Teacher');
+        if (actorUid && actorEmail) {
           void recordTeacherActivity({
-            teacherId: creatorUid,
-            teacherName: creatorName,
-            teacherEmail,
+            teacherId: actorUid,
+            teacherName: actorName,
+            teacherEmail: actorEmail,
             action: 'paper_generated',
             paperTitle: res.title || `${grade} ${subject} Paper`,
             grade,
@@ -363,7 +371,7 @@ export function TestGeneratorPanel({
             mcqCount: res.questions.length,
             shortCount: res.shortQuestions.length,
             longCount: nextLongQuestions.length,
-            testId: '',
+            testId: editingTest?.id ?? '',
           }).catch(() => {});
         }
       }
@@ -917,13 +925,18 @@ export function TestGeneratorPanel({
         createdByRole: creatorRole,
       });
 
-      if (creatorRole === 'teacher') {
-        const teacherEmail = firebaseUser?.email || userProfile?.email || '';
-        if (teacherEmail) {
+      if (creatorRole === 'teacher' || creatorRole === 'admin') {
+        const actorUid = firebaseUser?.uid || creatorUid;
+        const actorEmail = firebaseUser?.email || userProfile?.email || '';
+        const actorName =
+          creatorName.trim() ||
+          userProfile?.fullName?.trim() ||
+          (creatorRole === 'admin' ? 'Administrator' : 'Teacher');
+        if (actorUid && actorEmail) {
           void recordTeacherActivity({
-            teacherId: creatorUid,
-            teacherName: creatorName,
-            teacherEmail,
+            teacherId: actorUid,
+            teacherName: actorName,
+            teacherEmail: actorEmail,
             action: publishToStudents ? 'paper_published' : 'paper_saved_draft',
             paperTitle: createdTest.title,
             grade,
@@ -1345,7 +1358,7 @@ export function TestGeneratorPanel({
         </div>
 
         {/* Official FBISE Assessment Framework Compliance Notice */}
-        {board === 'fbise_nbf' && exclusionProfile && (
+        {board === 'fbise_nbf' && (
           <div className="mb-5 p-3 rounded-lg bg-emerald-50/80 border border-emerald-200 text-xs text-emerald-950 space-y-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="font-bold text-emerald-900">
@@ -1371,16 +1384,46 @@ export function TestGeneratorPanel({
                 </button>
               )}
             </div>
-            <p className="text-[11px] text-emerald-900 leading-relaxed">
-              Only <strong>Summative for Written Theory</strong> SLOs are included. Formative &amp; Practical-Only (PBA / Domain N/G/X) topics are automatically excluded from generated MCQs &amp; subjective questions.
-              {excludedWholeChapterCount > 0 && !includePbaChapters && (
+            {subject === 'English' || subject === 'Urdu' ? (
+              <p className="text-[11px] text-emerald-900 leading-relaxed">
+                <strong>FBISE Competency &amp; Framework Mode:</strong>{' '}
+                {subject === 'Urdu'
+                  ? 'انگریزی و اردو کے پیپرز سبق کے رٹے کے بجائے FBISE فریم ورک کے مطابق غیر درسی تفہیمِ عبارت (Unseen Comprehension)، اشعار کی تفہیم، عملی قواعد/علمِ بیان (تشبیہ، استعارہ، تلمیح، کنایہ)، اور خط/درخواست/مضمون/تلخیص پر مبنی بنائے جاتے ہیں۔'
+                  : 'Papers follow the FBISE Competency Framework (SLO-based Grammar & Vocabulary MCQs, Unseen Prose Comprehension Passage, Poetry Stanza Analysis, Applied Grammar/Correction, and Formal Writing Tasks) instead of rote chapter story recall.'}
+              </p>
+            ) : (
+              <p className="text-[11px] text-emerald-900 leading-relaxed">
+                Only <strong>Summative for Written Theory</strong> SLOs are included. Formative &amp; Practical-Only (PBA / Domain N/G/X) topics are automatically excluded from generated MCQs &amp; subjective questions.
+                {excludedWholeChapterCount > 0 && !includePbaChapters && (
+                  <span>
+                    {' '}
+                    Excluded non-exam units hidden from theory list:{' '}
+                    <strong>{exclusionProfile?.excludedWholeChapters.join(', ')}</strong>.
+                  </span>
+                )}
+              </p>
+            )}
+            {(subject === 'Math' ||
+              subject === 'General Math' ||
+              subject === 'Physics' ||
+              subject === 'Chemistry') && (
+              <div className="text-[11px] font-medium text-indigo-900 bg-indigo-50/80 border border-indigo-200 rounded px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
                 <span>
-                  {' '}
-                  Excluded non-exam units hidden from theory list:{' '}
-                  <strong>{exclusionProfile.excludedWholeChapters.join(', ')}</strong>.
+                  True Mathematical Typography Active: Equations render in Cambridge Cambria serif notation (
+                  <code className="font-mono">$...$</code> inline or{' '}
+                  <code className="font-mono">$$...$$</code> display, supporting{' '}
+                  <code className="font-mono">\dfrac</code>, <code className="font-mono">\dd</code>,{' '}
+                  <code className="font-mono">\ee</code>, <code className="font-mono">\RR</code>).
                 </span>
-              )}
-            </p>
+                <button
+                  type="button"
+                  onClick={() => setShowCambridgeMathModal(true)}
+                  className="text-[11px] font-semibold text-indigo-900 bg-white hover:bg-indigo-100 border border-indigo-300 px-2 py-0.5 rounded cursor-pointer transition-colors shrink-0"
+                >
+                  Math Studio &amp; Macros
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -2349,6 +2392,14 @@ export function TestGeneratorPanel({
                               placeholder="Enter scenario / case-study passage shared across these linked MCQs..."
                               className="w-full px-3 py-2 text-sm bg-white border border-indigo-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600 text-slate-900"
                             />
+                            {hasMathNotation(q.scenarioText) && (
+                              <div className="px-3 py-2 rounded-lg bg-white border border-indigo-200/80 text-xs text-slate-900 math-paper-prose">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 block mb-0.5 font-sans">
+                                  Rendered Math Preview
+                                </span>
+                                <MathText text={q.scenarioText} preserveLineBreaks />
+                              </div>
+                            )}
                           </div>
                         )}
                         <div
@@ -2460,6 +2511,28 @@ export function TestGeneratorPanel({
                       placeholder="Explanation shown when results are released..."
                       className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600 text-slate-700"
                     />
+                    {(hasMathNotation(q.prompt) ||
+                      q.options.some((opt) => hasMathNotation(opt)) ||
+                      hasMathNotation(q.explanation)) && (
+                      <div className="px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs text-slate-900 space-y-1.5 math-paper-prose">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 block font-sans">
+                          Rendered Math Preview
+                        </span>
+                        <div className="font-medium text-slate-950">
+                          <MathText text={q.prompt} preserveLineBreaks />
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-slate-800">
+                          {q.options.map((opt, optIdx) => (
+                            <div key={optIdx} className="flex items-baseline gap-1">
+                              <span className="font-mono text-[11px] font-semibold text-slate-600">
+                                ({String.fromCharCode(65 + optIdx)})
+                              </span>
+                              <MathText text={opt} />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                         {isScenarioEnd && (
                           <div className="flex flex-wrap items-center justify-end gap-2 px-3 py-2 bg-indigo-50/50 border border-dashed border-indigo-300 rounded-lg">
@@ -2684,6 +2757,25 @@ export function TestGeneratorPanel({
                           />
                         </div>
                       )}
+
+                      {(hasMathNotation(sq.prompt) ||
+                        hasMathNotation(sq.suggestedAnswer) ||
+                        hasMathNotation(sq.orPrompt)) && (
+                        <div className="px-3 py-2 rounded-lg bg-white border border-teal-200/80 text-xs text-slate-900 space-y-1 math-paper-prose">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-teal-700 block font-sans">
+                            Rendered Math Preview
+                          </span>
+                          <div className="font-medium text-slate-950">
+                            <MathText text={sq.prompt} preserveLineBreaks />
+                          </div>
+                          {sq.orPrompt?.trim() && (
+                            <div className="pt-1 border-t border-teal-100 text-slate-800">
+                              <span className="font-sans text-[10px] font-bold text-teal-700 mr-1">OR:</span>
+                              <MathText text={sq.orPrompt} preserveLineBreaks />
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -2861,6 +2953,25 @@ export function TestGeneratorPanel({
                           />
                         </div>
                       )}
+
+                      {(hasMathNotation(lq.prompt) ||
+                        hasMathNotation(lq.suggestedAnswer) ||
+                        hasMathNotation(lq.orPrompt)) && (
+                        <div className="px-3 py-2 rounded-lg bg-white border border-indigo-200/80 text-xs text-slate-900 space-y-1 math-paper-prose">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 block font-sans">
+                            Rendered Math Preview
+                          </span>
+                          <div className="font-medium text-slate-950">
+                            <MathText text={lq.prompt} preserveLineBreaks />
+                          </div>
+                          {lq.orPrompt?.trim() && (
+                            <div className="pt-1 border-t border-indigo-100 text-slate-800">
+                              <span className="font-sans text-[10px] font-bold text-indigo-700 mr-1">OR:</span>
+                              <MathText text={lq.orPrompt} preserveLineBreaks />
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -2921,13 +3032,18 @@ export function TestGeneratorPanel({
           longChoiceNote={longChoiceNote.trim()}
           defaultPaperStyle={paperHeaderStyle}
           onExportAction={(format, exportedTitle) => {
-            if (creatorRole !== 'teacher') return;
-            const teacherEmail = firebaseUser?.email || userProfile?.email || '';
-            if (!teacherEmail) return;
+            if (creatorRole !== 'teacher' && creatorRole !== 'admin') return;
+            const actorUid = firebaseUser?.uid || creatorUid;
+            const actorEmail = firebaseUser?.email || userProfile?.email || '';
+            const actorName =
+              creatorName.trim() ||
+              userProfile?.fullName?.trim() ||
+              (creatorRole === 'admin' ? 'Administrator' : 'Teacher');
+            if (!actorUid || !actorEmail) return;
             void recordTeacherActivity({
-              teacherId: creatorUid,
-              teacherName: creatorName,
-              teacherEmail,
+              teacherId: actorUid,
+              teacherName: actorName,
+              teacherEmail: actorEmail,
               action: format === 'pdf' ? 'pdf_downloaded' : 'word_downloaded',
               paperTitle: exportedTitle || `${grade} ${subject} Paper`,
               grade,
@@ -2936,7 +3052,7 @@ export function TestGeneratorPanel({
               mcqCount: questions.length,
               shortCount: shortQuestions.length,
               longCount: longQuestions.length,
-              testId: '',
+              testId: editingTest?.id ?? '',
             }).catch(() => {});
           }}
           onClose={() => setShowPrintModal(false)}
@@ -2960,13 +3076,18 @@ export function TestGeneratorPanel({
           questions={questions}
           defaultPaperStyle={paperHeaderStyle}
           onExportAction={(format, exportedTitle) => {
-            if (creatorRole !== 'teacher') return;
-            const teacherEmail = firebaseUser?.email || userProfile?.email || '';
-            if (!teacherEmail) return;
+            if (creatorRole !== 'teacher' && creatorRole !== 'admin') return;
+            const actorUid = firebaseUser?.uid || creatorUid;
+            const actorEmail = firebaseUser?.email || userProfile?.email || '';
+            const actorName =
+              creatorName.trim() ||
+              userProfile?.fullName?.trim() ||
+              (creatorRole === 'admin' ? 'Administrator' : 'Teacher');
+            if (!actorUid || !actorEmail) return;
             void recordTeacherActivity({
-              teacherId: creatorUid,
-              teacherName: creatorName,
-              teacherEmail,
+              teacherId: actorUid,
+              teacherName: actorName,
+              teacherEmail: actorEmail,
               action: format === 'pdf' ? 'pdf_downloaded' : 'word_downloaded',
               paperTitle: exportedTitle || `${grade} ${subject} MCQs (Sets A-D)`,
               grade,
@@ -2980,6 +3101,10 @@ export function TestGeneratorPanel({
           }}
           onClose={() => setShowFourSetsModal(false)}
         />
+      )}
+
+      {showCambridgeMathModal && (
+        <CambridgeMathSampleModal onClose={() => setShowCambridgeMathModal(false)} />
       )}
     </div>
   );
